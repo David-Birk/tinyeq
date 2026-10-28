@@ -2,7 +2,8 @@
 //! verzögertes Speichern des Zustands.
 //!
 //! App → Server: dieselben JSON-Anfragen wie über den Unix-Socket.
-//! Server → App: `{"event":"state",…}` nach jeder Änderung, `{"event":"meters",…}`
+//! Server → App: `{"event":"state",…}` nach jeder Änderung, `{"event":"presets",…}`
+//! beim Verbinden und wenn sich die Preset-Liste ändert, `{"event":"meters",…}`
 //! mit 20 Hz, `{"event":"error",…}` bei ungültigen Anfragen.
 
 use std::net::SocketAddr;
@@ -26,7 +27,7 @@ use crate::control;
 use crate::dsp;
 use crate::protocol::{Event, Meters, Request};
 use crate::shared::Shared;
-use crate::state::EqState;
+use crate::state::{self, EqState, Presets};
 
 const METER_INTERVAL: Duration = Duration::from_millis(50);
 const SAVE_DELAY: Duration = Duration::from_millis(500);
@@ -39,7 +40,7 @@ struct App {
     meters: watch::Receiver<Meters>,
 }
 
-pub fn spawn(shared: Arc<Shared>, port: u16, state_path: PathBuf) -> Result<()> {
+pub fn spawn(shared: Arc<Shared>, port: u16, state_path: PathBuf, presets_path: PathBuf) -> Result<()> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -52,6 +53,7 @@ pub fn spawn(shared: Arc<Shared>, port: u16, state_path: PathBuf) -> Result<()> 
     thread::Builder::new().name("tinyeq-net".into()).spawn(move || {
         runtime.block_on(async move {
             tokio::spawn(save_on_change(shared.clone(), state_path));
+            tokio::spawn(save_presets_on_change(shared.clone(), presets_path));
             let (meter_tx, meter_rx) = watch::channel(shared.take_meters());
             tokio::spawn(publish_meters(shared.clone(), meter_tx));
 
@@ -78,6 +80,16 @@ async fn save_on_change(shared: Arc<Shared>, path: PathBuf) {
     }
 }
 
+async fn save_presets_on_change(shared: Arc<Shared>, path: PathBuf) {
+    let mut presets = shared.presets.subscribe();
+    while presets.changed().await.is_ok() {
+        let snapshot = presets.borrow_and_update().clone();
+        if let Err(e) = state::save_presets(&path, &snapshot) {
+            eprintln!("Speichern nach {} fehlgeschlagen: {e}", path.display());
+        }
+    }
+}
+
 async fn publish_meters(shared: Arc<Shared>, meters: watch::Sender<Meters>) {
     let mut tick = tokio::time::interval(METER_INTERVAL);
     loop {
@@ -97,11 +109,18 @@ async fn client(socket: WebSocket, app: App) {
     let id = NEXT_CLIENT.fetch_add(1, Ordering::Relaxed);
     let (mut sink, mut stream) = socket.split();
     let mut changes = app.shared.changes.subscribe();
+    let mut presets = app.shared.presets.subscribe();
     let mut meters = app.meters.clone();
 
     let initial = changes.borrow_and_update().state;
-    if send(&mut sink, &state_event(initial)).await.is_err() {
-        return;
+    let events = {
+        let presets = presets.borrow_and_update();
+        [presets_event(&presets), state_event(initial, &presets)]
+    };
+    for event in &events {
+        if send(&mut sink, event).await.is_err() {
+            return;
+        }
     }
 
     loop {
@@ -116,7 +135,21 @@ async fn client(socket: WebSocket, app: App) {
                     break;
                 }
                 let change = *changes.borrow_and_update();
-                (change.origin != id).then(|| state_event(change.state))
+                (change.origin != id).then(|| state_event(change.state, &presets.borrow()))
+            },
+            changed = presets.changed() => {
+                if changed.is_err() {
+                    break;
+                }
+                // Danach den Zustand nochmal schicken, weil sich das passende Preset ändern kann.
+                let (list, state) = {
+                    let presets = presets.borrow_and_update();
+                    (presets_event(&presets), state_event(changes.borrow().state, &presets))
+                };
+                if send(&mut sink, &list).await.is_err() {
+                    break;
+                }
+                Some(state)
             },
             changed = meters.changed() => {
                 if changed.is_err() {
@@ -144,14 +177,22 @@ fn handle(shared: &Shared, text: &str, client: u64) -> Option<Event> {
         return Some(Event::Error { error: response.error.unwrap_or_default() });
     }
     // Änderungen kommen über `changes`; nur get_state braucht eine direkte Antwort.
-    match request {
-        Request::GetState => response.state.map(state_event),
+    match (request, response.state) {
+        (Request::GetState, Some(state)) => Some(state_event(state, &shared.presets.borrow())),
         _ => None,
     }
 }
 
-fn state_event(state: EqState) -> Event {
-    Event::State { state, suggested_preamp: dsp::suggested_preamp(&state, dsp::SAMPLE_RATE) }
+fn state_event(state: EqState, presets: &Presets) -> Event {
+    Event::State {
+        state,
+        suggested_preamp: dsp::suggested_preamp(&state, dsp::SAMPLE_RATE),
+        preset: state::matching_preset(&state, presets),
+    }
+}
+
+fn presets_event(presets: &Presets) -> Event {
+    Event::Presets { presets: presets.keys().cloned().collect() }
 }
 
 async fn send(sink: &mut SplitSink<WebSocket, Message>, event: &Event) -> Result<(), axum::Error> {

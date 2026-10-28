@@ -15,6 +15,7 @@ const val MAX_FREQ = 20_000f
 const val GAIN_RANGE = 15f
 const val MIN_Q = 0.1f
 const val MAX_Q = 20f
+const val MAX_PRESET_NAME = 40
 
 @Serializable
 enum class BandType(val label: String, val hasGain: Boolean) {
@@ -55,7 +56,13 @@ sealed class ServerEvent {
     data class State(
         val state: EqState,
         @SerialName("suggested_preamp") val suggestedPreamp: Float,
+        /** Preset, das genau diesem Zustand entspricht. */
+        val preset: String? = null,
     ) : ServerEvent()
+
+    @Serializable
+    @SerialName("presets")
+    data class Presets(val presets: List<String>) : ServerEvent()
 
     @Serializable
     @SerialName("meters")
@@ -93,6 +100,11 @@ object Requests {
     fun bypass(on: Boolean): JsonObject = buildJsonObject {
         put("cmd", "bypass")
         put("on", on)
+    }
+
+    fun preset(cmd: String, name: String): JsonObject = buildJsonObject {
+        put("cmd", cmd)
+        put("name", name)
     }
 
     fun simple(cmd: String): JsonObject = buildJsonObject { put("cmd", cmd) }

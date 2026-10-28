@@ -63,7 +63,7 @@ Spotify ─▶ [TinyEQ-Node (Rust, PipeWire)] ─▶ KT USB Audio ─▶ Verstä
 | **M1** | Daemon-DSP | Rust-Node mit 10 Bändern, Smoothing, Preamp, gesteuert über eine CLI. → [`README.md`](README.md) |
 | **M2** | Netzwerk | WebSocket-Protokoll und mDNS, zum Testen reicht `websocat`. → `src/net.rs`, `avahi/` |
 | **M3** | App-MVP | Kurven-Editor, Verbindung, Bänder ziehen. → [`android/`](android/README.md) |
-| **M4** | Komfort | Presets, AutoEQ-/REW-Import, Pegelanzeige, Limiter. |
+| **M4** | Komfort | ~~Presets~~ (Daemon, CLI, App), AutoEQ-/REW-Import, Pegelanzeige, Limiter. |
 | **M5** | Feinschliff | Spektrum, Quick-Settings-Kachel, Profile pro Ausgang (KT USB oder onboard). |
 
 ## Risiken und Stolpersteine

@@ -10,7 +10,7 @@ use tokio::sync::watch;
 
 use crate::dsp::CHANNELS;
 use crate::protocol::Meters;
-use crate::state::EqState;
+use crate::state::{EqState, Presets};
 
 #[derive(Debug, Clone, Copy)]
 pub struct Change {
@@ -25,17 +25,21 @@ pub struct Shared {
     pub dirty: AtomicBool,
     /// Jede Änderung, für WebSocket-Clients und das Speichern.
     pub changes: watch::Sender<Change>,
+    /// Gespeicherte Presets; jede Änderung geht an WebSocket-Clients und das Speichern.
+    /// Lock-Reihenfolge: erst `state`, dann `presets`.
+    pub presets: watch::Sender<Presets>,
     /// Betrag des Spitzenwerts als f32-Bits; bei nicht-negativen Floats ist die Bitfolge monoton.
     peak: [AtomicU32; CHANNELS],
     clips: AtomicU64,
 }
 
 impl Shared {
-    pub fn new(state: EqState) -> Shared {
+    pub fn new(state: EqState, presets: Presets) -> Shared {
         Shared {
             state: Mutex::new(state),
             dirty: AtomicBool::new(false),
             changes: watch::channel(Change { state, origin: 0 }).0,
+            presets: watch::channel(presets).0,
             peak: std::array::from_fn(|_| AtomicU32::new(0)),
             clips: AtomicU64::new(0),
         }

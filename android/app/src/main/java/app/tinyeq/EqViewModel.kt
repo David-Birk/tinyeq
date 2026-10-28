@@ -42,6 +42,13 @@ class EqViewModel(app: Application) : AndroidViewModel(app) {
     private val _clipping = MutableStateFlow(false)
     val clipping: StateFlow<Boolean> = _clipping.asStateFlow()
 
+    private val _presets = MutableStateFlow<List<String>>(emptyList())
+    val presets: StateFlow<List<String>> = _presets.asStateFlow()
+
+    /** Preset, das gerade eingestellt ist; null, sobald etwas verändert wurde. */
+    private val _activePreset = MutableStateFlow<String?>(null)
+    val activePreset: StateFlow<String?> = _activePreset.asStateFlow()
+
     private val _selected = MutableStateFlow(0)
     val selected: StateFlow<Int> = _selected.asStateFlow()
 
@@ -115,6 +122,8 @@ class EqViewModel(app: Application) : AndroidViewModel(app) {
         draggingPreamp = true
         _state.update { it?.copy(preamp = gain.coerceIn(-GAIN_RANGE, GAIN_RANGE)) }
         dirtyPreamp = true
+        // Eigene Änderungen spiegelt der Daemon nicht zurück, also hier abwählen.
+        _activePreset.value = null
     }
 
     fun endPreamp() {
@@ -133,6 +142,21 @@ class EqViewModel(app: Application) : AndroidViewModel(app) {
         client.send(Requests.bypass(!s.bypass))
     }
 
+    fun loadPreset(name: String) {
+        flush()
+        _activePreset.value = name
+        client.send(Requests.preset("load_preset", name))
+    }
+
+    fun savePreset(name: String) {
+        flush()
+        client.send(Requests.preset("save_preset", name.trim()))
+    }
+
+    fun deletePreset(name: String) {
+        client.send(Requests.preset("delete_preset", name))
+    }
+
     fun reset() {
         dirtyBands.clear()
         dirtyPreamp = false
@@ -144,6 +168,7 @@ class EqViewModel(app: Application) : AndroidViewModel(app) {
             s?.copy(bands = s.bands.toMutableList().also { it[index] = change(it[index]).clamped() })
         }
         dirtyBands += index
+        _activePreset.value = null
     }
 
     private fun flush() {
@@ -161,6 +186,8 @@ class EqViewModel(app: Application) : AndroidViewModel(app) {
             is ServerEvent.State -> {
                 val local = _state.value
                 val incoming = event.state
+                val editing = draggingBand != null || dirtyBands.isNotEmpty() || draggingPreamp || dirtyPreamp
+                _activePreset.value = if (editing) null else event.preset
                 _state.value = if (local == null || local.bands.size != incoming.bands.size) {
                     incoming
                 } else {
@@ -180,6 +207,7 @@ class EqViewModel(app: Application) : AndroidViewModel(app) {
                 _meters.value = event
                 _clipping.value = now < clipUntil
             }
+            is ServerEvent.Presets -> _presets.value = event.presets
             is ServerEvent.Error -> _messages.tryEmit(event.error)
         }
     }

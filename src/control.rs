@@ -9,7 +9,6 @@ use std::{env, fs, thread};
 
 use anyhow::{Context, Result};
 
-use crate::dsp;
 use crate::protocol::{self, Request, Response};
 use crate::shared::{Change, Shared};
 
@@ -66,18 +65,22 @@ fn serve_client(stream: UnixStream, shared: &Shared) -> Result<()> {
 /// (0 = CLI), damit WebSocket-Clients ihre eigenen Regler-Bewegungen nicht zurückbekommen.
 pub fn execute(shared: &Shared, request: &Request, client: u64) -> Response {
     let mut state = shared.state.lock().unwrap();
-    match protocol::apply(&mut state, request) {
-        Ok(changed) => {
+    let mut result = Err(String::new());
+    shared.presets.send_if_modified(|presets| {
+        result = protocol::apply(&mut state, presets, request);
+        matches!(result, Ok(changes) if changes.presets)
+    });
+    match result {
+        Ok(changes) => {
             let snapshot = *state;
-            if changed {
+            if changes.state {
                 shared.dirty.store(true, Ordering::Release);
                 let origin = if request.echo_to_origin() { 0 } else { client };
                 // Noch unter dem Lock, damit die Änderungen in Reihenfolge ankommen.
                 shared.changes.send_replace(Change { state: snapshot, origin });
             }
             drop(state);
-            let suggested = dsp::suggested_preamp(&snapshot, dsp::SAMPLE_RATE);
-            Response::with_state(snapshot, suggested, shared.take_meters())
+            Response::with_state(snapshot, &shared.presets.borrow(), shared.take_meters())
         }
         Err(e) => Response::error(e),
     }

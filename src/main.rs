@@ -71,8 +71,23 @@ enum Command {
     AutoGain,
     /// Setzt alles auf die Standardwerte zurück
     Reset,
+    /// Presets anzeigen, speichern, laden, löschen
+    #[command(subcommand)]
+    Preset(PresetCommand),
     /// Schickt eine JSON-Anfrage direkt, z. B. '{"cmd":"get_state"}'
     Raw { json: String },
+}
+
+#[derive(Subcommand)]
+enum PresetCommand {
+    /// Zeigt alle Presets; * markiert das, das gerade eingestellt ist
+    List,
+    /// Speichert Bänder und Preamp unter dem Namen (überschreibt)
+    Save { name: String },
+    /// Lädt ein Preset
+    Load { name: String },
+    /// Löscht ein Preset
+    Delete { name: String },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -92,6 +107,7 @@ fn run(_: Command) -> anyhow::Result<()> {
 
 #[cfg(target_os = "linux")]
 fn run(command: Command) -> anyhow::Result<()> {
+    let list_presets = matches!(command, Command::Preset(PresetCommand::List));
     let request = match command {
         Command::Daemon { target, port } => return daemon(target, port),
         Command::Status => Request::GetState,
@@ -107,13 +123,23 @@ fn run(command: Command) -> anyhow::Result<()> {
         Command::Bypass { mode } => Request::Bypass { on: mode.map(|m| matches!(m, Switch::On)) },
         Command::AutoGain => Request::AutoGain,
         Command::Reset => Request::Reset,
+        Command::Preset(preset) => match preset {
+            PresetCommand::List => Request::GetState,
+            PresetCommand::Save { name } => Request::SavePreset { name },
+            PresetCommand::Load { name } => Request::LoadPreset { name },
+            PresetCommand::Delete { name } => Request::DeletePreset { name },
+        },
         Command::Raw { json } => serde_json::from_str(&json)?,
     };
     let response = control::send(&request)?;
     if !response.ok {
         anyhow::bail!("{}", response.error.unwrap_or_default());
     }
-    print_status(&response);
+    if list_presets {
+        print_presets(&response);
+    } else {
+        print_status(&response);
+    }
     Ok(())
 }
 
@@ -122,9 +148,13 @@ fn daemon(target: Option<String>, port: u16) -> anyhow::Result<()> {
     use std::sync::Arc;
 
     let path = state::state_path();
-    let shared = Arc::new(shared::Shared::new(state::EqState::load(&path)));
+    let presets_path = state::presets_path();
+    let shared = Arc::new(shared::Shared::new(
+        state::EqState::load(&path),
+        state::load_presets(&presets_path),
+    ));
     control::spawn_server(shared.clone())?;
-    net::spawn(shared.clone(), port, path)?;
+    net::spawn(shared.clone(), port, path, presets_path)?;
     eprintln!(
         "TinyEQ läuft: CLI über {}, App über ws://<host>:{port}/ws",
         control::socket_path().display()
@@ -139,6 +169,9 @@ fn print_status(response: &Response) {
         state.preamp,
         if state.bypass { "an" } else { "aus" }
     );
+    if response.presets.is_some() {
+        println!("Preset {}", response.preset.as_deref().unwrap_or("–"));
+    }
     if let Some(suggested) = response.suggested_preamp {
         println!("Auto-Gain-Vorschlag {suggested:+.1} dB");
     }
@@ -156,5 +189,16 @@ fn print_status(response: &Response) {
             b.q,
             if b.enabled { "✓" } else { "–" }
         );
+    }
+}
+
+fn print_presets(response: &Response) {
+    let presets = response.presets.as_deref().unwrap_or_default();
+    if presets.is_empty() {
+        println!("Keine Presets. Speichern mit: tinyeq preset save <Name>");
+    }
+    for name in presets {
+        let mark = if response.preset.as_deref() == Some(name.as_str()) { '*' } else { ' ' };
+        println!("{mark} {name}");
     }
 }

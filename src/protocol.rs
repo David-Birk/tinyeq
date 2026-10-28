@@ -9,7 +9,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::dsp::{self, CHANNELS};
-use crate::state::{BandType, EqState, MAX_GAIN_DB, NUM_BANDS};
+use crate::state::{self, BandType, EqState, Presets, MAX_GAIN_DB, NUM_BANDS};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
@@ -39,6 +39,16 @@ pub enum Request {
     },
     AutoGain,
     Reset,
+    /// Speichert Bänder und Preamp unter `name`; ein vorhandenes Preset wird überschrieben.
+    SavePreset {
+        name: String,
+    },
+    LoadPreset {
+        name: String,
+    },
+    DeletePreset {
+        name: String,
+    },
 }
 
 impl Request {
@@ -53,7 +63,10 @@ impl Request {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum Event {
-    State { state: EqState, suggested_preamp: f32 },
+    /// `preset`: Name des Presets, das genau dem Zustand entspricht.
+    State { state: EqState, suggested_preamp: f32, preset: Option<String> },
+    /// Namen aller Presets, beim Verbinden und nach jeder Änderung der Liste.
+    Presets { presets: Vec<String> },
     Meters { peak_db: [f32; CHANNELS], clips: u64 },
     Error { error: String },
 }
@@ -69,6 +82,10 @@ pub struct Response {
     pub suggested_preamp: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub meters: Option<Meters>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub presets: Option<Vec<String>>,
 }
 
 /// Spitzenpegel seit der letzten Abfrage (nach dem EQ) und Zahl der Samples über 0 dBFS.
@@ -86,26 +103,38 @@ impl Response {
             state: None,
             suggested_preamp: None,
             meters: None,
+            preset: None,
+            presets: None,
         }
     }
 
-    pub fn with_state(state: EqState, suggested_preamp: f32, meters: Meters) -> Response {
+    pub fn with_state(state: EqState, presets: &Presets, meters: Meters) -> Response {
         Response {
             ok: true,
             error: None,
             state: Some(state),
-            suggested_preamp: Some(suggested_preamp),
+            suggested_preamp: Some(dsp::suggested_preamp(&state, dsp::SAMPLE_RATE)),
             meters: Some(meters),
+            preset: state::matching_preset(&state, presets),
+            presets: Some(presets.keys().cloned().collect()),
         }
     }
 }
 
-/// Wendet eine Anfrage an. `Ok(true)` heißt: der Zustand hat sich geändert.
-pub fn apply(state: &mut EqState, request: &Request) -> Result<bool, String> {
+/// Was eine Anfrage geändert hat.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Changes {
+    pub state: bool,
+    pub presets: bool,
+}
+
+/// Wendet eine Anfrage auf Zustand und Presets an.
+pub fn apply(state: &mut EqState, presets: &mut Presets, request: &Request) -> Result<Changes, String> {
     let before = *state;
-    match *request {
+    let mut presets_changed = false;
+    match request {
         Request::GetState => {}
-        Request::SetBand { id, kind, freq, gain, q, enabled } => {
+        &Request::SetBand { id, kind, freq, gain, q, enabled } => {
             finite("freq", freq)?;
             finite("gain", gain)?;
             finite("q", q)?;
@@ -130,15 +159,32 @@ pub fn apply(state: &mut EqState, request: &Request) -> Result<bool, String> {
             }
             *band = band.clamped();
         }
-        Request::SetPreamp { gain } => {
+        &Request::SetPreamp { gain } => {
             finite("gain", Some(gain))?;
             state.preamp = gain.clamp(-MAX_GAIN_DB, MAX_GAIN_DB);
         }
-        Request::Bypass { on } => state.bypass = on.unwrap_or(!state.bypass),
+        &Request::Bypass { on } => state.bypass = on.unwrap_or(!state.bypass),
         Request::AutoGain => state.preamp = dsp::suggested_preamp(state, dsp::SAMPLE_RATE),
         Request::Reset => *state = EqState::default(),
+        Request::SavePreset { name } => {
+            let name = state::preset_name(name)?;
+            let preset = state.preset();
+            presets_changed = presets.insert(name, preset) != Some(preset);
+        }
+        Request::LoadPreset { name } => {
+            let preset = presets.get(name.trim()).ok_or_else(|| unknown_preset(name))?;
+            state.apply_preset(preset);
+        }
+        Request::DeletePreset { name } => {
+            presets.remove(name.trim()).ok_or_else(|| unknown_preset(name))?;
+            presets_changed = true;
+        }
     }
-    Ok(*state != before)
+    Ok(Changes { state: *state != before, presets: presets_changed })
+}
+
+fn unknown_preset(name: &str) -> String {
+    format!("Preset „{}“ gibt es nicht", name.trim())
 }
 
 fn finite(name: &str, value: Option<f32>) -> Result<(), String> {
@@ -175,14 +221,18 @@ mod tests {
         assert_eq!(serde_json::from_str::<Request>(&json).unwrap(), request);
     }
 
+    fn apply(state: &mut EqState, request: &Request) -> Result<Changes, String> {
+        super::apply(state, &mut Presets::new(), request)
+    }
+
     #[test]
     fn apply_clamps_and_reports_change() {
         let mut state = EqState::default();
         let request = set_band_with(0, Some(BandType::LowShelf), Some(99.0));
-        assert!(apply(&mut state, &request).unwrap());
+        assert!(apply(&mut state, &request).unwrap().state);
         assert_eq!(state.bands[0].gain, MAX_GAIN_DB);
         assert_eq!(state.bands[0].kind, BandType::LowShelf);
-        assert!(!apply(&mut state, &Request::GetState).unwrap());
+        assert_eq!(apply(&mut state, &Request::GetState).unwrap(), Changes::default());
     }
 
     #[test]
@@ -192,6 +242,39 @@ mod tests {
         assert!(state.bypass);
         apply(&mut state, &Request::Bypass { on: None }).unwrap();
         assert!(!state.bypass);
+    }
+
+    #[test]
+    fn presets_save_load_delete() {
+        let mut state = EqState::default();
+        let mut presets = Presets::new();
+        let name = |name: &str| name.to_string();
+
+        state.bands[1].gain = 5.0;
+        state.bypass = true;
+        let saved = super::apply(&mut state, &mut presets, &Request::SavePreset { name: name(" Bass ") });
+        assert_eq!(saved.unwrap(), Changes { state: false, presets: true });
+        assert_eq!(presets.keys().collect::<Vec<_>>(), ["Bass"]);
+        // Dasselbe nochmal speichern ändert nichts.
+        let again = super::apply(&mut state, &mut presets, &Request::SavePreset { name: name("Bass") });
+        assert_eq!(again.unwrap(), Changes::default());
+
+        super::apply(&mut state, &mut presets, &Request::Reset).unwrap();
+        let loaded = super::apply(&mut state, &mut presets, &Request::LoadPreset { name: name("Bass") });
+        assert_eq!(loaded.unwrap(), Changes { state: true, presets: false });
+        assert_eq!(state.bands[1].gain, 5.0);
+        assert!(!state.bypass, "Bypass gehört nicht zum Preset");
+
+        let deleted = super::apply(&mut state, &mut presets, &Request::DeletePreset { name: name("Bass") });
+        assert_eq!(deleted.unwrap(), Changes { state: false, presets: true });
+        assert!(super::apply(&mut state, &mut presets, &Request::LoadPreset { name: name("Bass") }).is_err());
+        assert!(super::apply(&mut state, &mut presets, &Request::SavePreset { name: name(" ") }).is_err());
+    }
+
+    #[test]
+    fn preset_requests_parse() {
+        let request: Request = serde_json::from_str(r#"{"cmd":"load_preset","name":"Abend"}"#).unwrap();
+        assert_eq!(request, Request::LoadPreset { name: "Abend".into() });
     }
 
     #[test]

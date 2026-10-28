@@ -5,7 +5,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,10 +22,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -60,6 +65,7 @@ import app.tinyeq.EqState
 import app.tinyeq.EqViewModel
 import app.tinyeq.GAIN_RANGE
 import app.tinyeq.MAX_FREQ
+import app.tinyeq.MAX_PRESET_NAME
 import app.tinyeq.MAX_Q
 import app.tinyeq.MIN_FREQ
 import app.tinyeq.MIN_Q
@@ -77,7 +83,11 @@ fun EqScreen(vm: EqViewModel = viewModel()) {
     val clipping by vm.clipping.collectAsStateWithLifecycle()
     val selected by vm.selected.collectAsStateWithLifecycle()
     val discovered by vm.discovered.collectAsStateWithLifecycle()
+    val presets by vm.presets.collectAsStateWithLifecycle()
+    val activePreset by vm.activePreset.collectAsStateWithLifecycle()
     var showConnect by remember { mutableStateOf(false) }
+    var showSavePreset by remember { mutableStateOf(false) }
+    var presetToDelete by remember { mutableStateOf<String?>(null) }
     val snackbar = remember { SnackbarHostState() }
 
     LaunchedEffect(Unit) {
@@ -101,6 +111,14 @@ fun EqScreen(vm: EqViewModel = viewModel()) {
                 Waiting(connection, Modifier.weight(1f)) { showConnect = true }
             } else {
                 val index = selected.coerceIn(0, s.bands.lastIndex)
+                PresetStrip(
+                    presets = presets,
+                    active = activePreset,
+                    onLoad = vm::loadPreset,
+                    onOverwrite = vm::savePreset,
+                    onDelete = { presetToDelete = it },
+                    onSaveNew = { showSavePreset = true },
+                )
                 EqCurve(
                     state = s,
                     selected = index,
@@ -141,6 +159,32 @@ fun EqScreen(vm: EqViewModel = viewModel()) {
             onDismiss = { showConnect = false },
         )
     }
+
+    if (showSavePreset) {
+        SavePresetDialog(
+            existing = presets,
+            onSave = {
+                vm.savePreset(it)
+                showSavePreset = false
+            },
+            onDismiss = { showSavePreset = false },
+        )
+    }
+
+    presetToDelete?.let { name ->
+        AlertDialog(
+            onDismissRequest = { presetToDelete = null },
+            title = { Text("Preset löschen?") },
+            text = { Text("„$name“ wird auf dem Tiny gelöscht.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.deletePreset(name)
+                    presetToDelete = null
+                }) { Text("Löschen") }
+            },
+            dismissButton = { TextButton(onClick = { presetToDelete = null }) { Text("Abbrechen") } },
+        )
+    }
 }
 
 @Composable
@@ -163,6 +207,114 @@ private fun TopBar(connection: Connection, hasState: Boolean, onConnect: () -> U
         )
         TextButton(onClick = onReset, enabled = hasState) { Text("Reset") }
     }
+}
+
+/** Tippen lädt, lange drücken öffnet Überschreiben/Löschen. */
+@Composable
+private fun PresetStrip(
+    presets: List<String>,
+    active: String?,
+    onLoad: (String) -> Unit,
+    onOverwrite: (String) -> Unit,
+    onDelete: (String) -> Unit,
+    onSaveNew: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        for (name in presets) {
+            PresetChip(
+                name = name,
+                active = name == active,
+                onLoad = { onLoad(name) },
+                onOverwrite = { onOverwrite(name) },
+                onDelete = { onDelete(name) },
+            )
+        }
+        AssistChip(onClick = onSaveNew, label = { Text("+ Speichern") })
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PresetChip(
+    name: String,
+    active: Boolean,
+    onLoad: () -> Unit,
+    onOverwrite: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    var menu by remember { mutableStateOf(false) }
+    val primary = MaterialTheme.colorScheme.primary
+    val shape = RoundedCornerShape(8.dp)
+    Box {
+        Box(
+            Modifier
+                .height(32.dp)
+                .background(if (active) primary else Color.Transparent, shape)
+                .border(1.dp, if (active) primary else MaterialTheme.colorScheme.onSurfaceVariant, shape)
+                .combinedClickable(onClick = onLoad, onLongClick = { menu = true })
+                .padding(horizontal = 12.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                name,
+                color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+            )
+        }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DropdownMenuItem(
+                text = { Text("Mit aktuellen Werten überschreiben") },
+                onClick = {
+                    menu = false
+                    onOverwrite()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("Löschen") },
+                onClick = {
+                    menu = false
+                    onDelete()
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun SavePresetDialog(existing: List<String>, onSave: (String) -> Unit, onDismiss: () -> Unit) {
+    var name by remember { mutableStateOf("") }
+    val trimmed = name.trim()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Preset speichern") },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { if (it.length <= MAX_PRESET_NAME) name = it },
+                    label = { Text("Name") },
+                    singleLine = true,
+                )
+                if (trimmed in existing) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Überschreibt das vorhandene Preset „$trimmed“.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = trimmed.isNotEmpty(), onClick = { onSave(trimmed) }) { Text("Speichern") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Abbrechen") } },
+    )
 }
 
 @Composable

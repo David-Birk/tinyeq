@@ -11,8 +11,8 @@ Spotify ─▶ Sink „TinyEQ“ ─▶ [EQ] ─▶ Stream „TinyEQ Ausgang“ 
 
 | Teil | Ordner | Stand |
 |---|---|---|
-| Daemon (Rust) | `src/` | M1 + M2: 10 Bänder, Smoothing, Preamp, Bypass, Pegel, CLI, WebSocket |
-| Android-App (Kotlin/Compose) | [`android/`](android/README.md) | M3: Kurven-Editor, Bänder ziehen, Verbindung per mDNS |
+| Daemon (Rust) | `src/` | M1 + M2: 10 Bänder, Smoothing, Preamp, Bypass, Pegel, CLI, WebSocket; M4: Presets |
+| Android-App (Kotlin/Compose) | [`android/`](android/README.md) | M3: Kurven-Editor, Bänder ziehen, Verbindung per mDNS; M4: Preset-Leiste |
 | mDNS-Ankündigung | `avahi/` | Avahi-Service-Datei |
 
 ## Daemon bauen (auf dem Tiny)
@@ -79,7 +79,13 @@ tinyeq auto-gain                             # Preamp gegen Clipping
 tinyeq preamp -6
 tinyeq bypass                                # A/B umschalten
 tinyeq reset
+tinyeq preset save Abend                     # Bänder + Preamp speichern (überschreibt)
+tinyeq preset list                           # * = gerade eingestellt
+tinyeq preset load Abend
+tinyeq preset delete Abend
 ```
+
+Ein Preset enthält Bänder und Preamp, aber nicht den Bypass.
 
 Typen: `peak`, `low-shelf`, `high-shelf`, `low-pass`, `high-pass`, `notch`.
 
@@ -96,15 +102,19 @@ Die App und die CLI schicken dieselben Anfragen.
 | `bypass` | optional `on` (ohne: umschalten) |
 | `auto_gain` | |
 | `reset` | |
+| `save_preset` | `name` (max. 40 Zeichen; überschreibt ein vorhandenes) |
+| `load_preset` | `name` |
+| `delete_preset` | `name` |
 
-Unix-Socket-Antwort: `{"ok":true,"state":{…},"suggested_preamp":-6.0,"meters":{…}}`
+Unix-Socket-Antwort: `{"ok":true,"state":{…},"suggested_preamp":-6.0,"meters":{…},"preset":"Abend","presets":["Abend"]}`
 oder `{"ok":false,"error":"…"}`.
 
 WebSocket, Server → App:
 
 | `event` | wann |
 |---|---|
-| `state` (`state`, `suggested_preamp`) | beim Verbinden, auf `get_state` und nach jeder Änderung. Eigene `set_band`/`set_preamp` bekommt der Absender nicht zurück, damit Regler beim Ziehen nicht springen. |
+| `state` (`state`, `suggested_preamp`, `preset`) | beim Verbinden, auf `get_state` und nach jeder Änderung. Eigene `set_band`/`set_preamp` bekommt der Absender nicht zurück, damit Regler beim Ziehen nicht springen. `preset` ist das Preset, das genau dem Zustand entspricht, sonst `null`. |
+| `presets` (`presets`) | Namen aller Presets, beim Verbinden und wenn sich die Liste ändert (danach kommt auch ein neues `state`) |
 | `meters` (`peak_db`, `clips`) | 20-mal pro Sekunde |
 | `error` (`error`) | bei ungültigen Anfragen |
 
@@ -116,14 +126,14 @@ websocat ws://tiny.local:7070/ws
 ```
 
 Der Zustand wird 500 ms nach der letzten Änderung in `~/.config/tinyeq/state.json`
-gespeichert und beim Start geladen.
+gespeichert und beim Start geladen, die Presets sofort in `~/.config/tinyeq/presets.json`.
 
 ## Aufbau des Daemons
 
 | Datei | Inhalt |
 |---|---|
 | `src/dsp.rs` | RBJ-Biquads, Frequenzgang, Auto-Gain, geglätteter EQ (plattformunabhängig, mit Tests) |
-| `src/state.rs` | Bänder, Preamp, Bypass; Laden/Speichern |
+| `src/state.rs` | Bänder, Preamp, Bypass, Presets; Laden/Speichern |
 | `src/protocol.rs` | Anfragen, Antworten, Events und ihre Anwendung auf den Zustand |
 | `src/shared.rs` | Zustand zwischen Steuer- und Audio-Thread (ohne Blockieren im Audio-Thread) |
 | `src/control.rs` | Unix-Socket für die CLI, gemeinsame Ausführung der Anfragen |

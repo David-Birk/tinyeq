@@ -6,6 +6,9 @@ Steuert den TinyEQ-Daemon auf dem Tiny live über das WLAN.
   spreizen oder stauchen ändert die Breite (Q) des ausgewählten Bands.
 - **Bandleiste 1–10:** Band auswählen. Darunter Filtertyp, An/Aus und Feinregler für
   Frequenz, Gain und Q.
+- **Preset-Leiste oben:** Tippen lädt ein Preset, lange drücken überschreibt es mit den
+  aktuellen Werten oder löscht es. „+ Speichern“ legt ein neues an. Hervorgehoben ist das
+  Preset, das genau eingestellt ist; nach jeder Änderung an Bändern oder Preamp nicht mehr.
 - **Preamp, Auto-Gain, Bypass** für den A/B-Vergleich, Pegelanzeige mit Clip-LED.
 - **Verbindung:** findet den Tiny per mDNS (`_tinyeq._tcp`). Alternativ IP über
   den Verbindungs-Chip oben eingeben. Die letzte Adresse wird gespeichert.
