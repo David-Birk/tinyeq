@@ -1,0 +1,97 @@
+//! Steuerung über einen Unix-Socket (`$XDG_RUNTIME_DIR/tinyeq.sock`) für die CLI.
+
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::PathBuf;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::{env, fs, thread};
+
+use anyhow::{Context, Result};
+
+use crate::dsp;
+use crate::protocol::{self, Request, Response};
+use crate::shared::{Change, Shared};
+
+pub fn socket_path() -> PathBuf {
+    env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(env::temp_dir)
+        .join("tinyeq.sock")
+}
+
+pub fn spawn_server(shared: Arc<Shared>) -> Result<()> {
+    let path = socket_path();
+    let _ = fs::remove_file(&path);
+    let listener = UnixListener::bind(&path)
+        .with_context(|| format!("Socket {} lässt sich nicht anlegen", path.display()))?;
+
+    thread::Builder::new().name("tinyeq-control".into()).spawn(move || {
+        for conn in listener.incoming() {
+            match conn {
+                Ok(stream) => {
+                    let shared = shared.clone();
+                    thread::spawn(move || {
+                        if let Err(e) = serve_client(stream, &shared) {
+                            eprintln!("Steuerverbindung: {e:#}");
+                        }
+                    });
+                }
+                Err(e) => eprintln!("Steuer-Socket: {e}"),
+            }
+        }
+    })?;
+    Ok(())
+}
+
+fn serve_client(stream: UnixStream, shared: &Shared) -> Result<()> {
+    let reader = BufReader::new(stream.try_clone()?);
+    let mut writer = stream;
+    for line in reader.lines() {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let response = match serde_json::from_str::<Request>(&line) {
+            Ok(request) => execute(shared, &request, 0),
+            Err(e) => Response::error(format!("Ungültige Anfrage: {e}")),
+        };
+        serde_json::to_writer(&mut writer, &response)?;
+        writer.write_all(b"\n")?;
+    }
+    Ok(())
+}
+
+/// Wendet eine Anfrage an und verteilt die Änderung. `client` kennzeichnet den Absender
+/// (0 = CLI), damit WebSocket-Clients ihre eigenen Regler-Bewegungen nicht zurückbekommen.
+pub fn execute(shared: &Shared, request: &Request, client: u64) -> Response {
+    let mut state = shared.state.lock().unwrap();
+    match protocol::apply(&mut state, request) {
+        Ok(changed) => {
+            let snapshot = *state;
+            if changed {
+                shared.dirty.store(true, Ordering::Release);
+                let origin = if request.echo_to_origin() { 0 } else { client };
+                // Noch unter dem Lock, damit die Änderungen in Reihenfolge ankommen.
+                shared.changes.send_replace(Change { state: snapshot, origin });
+            }
+            drop(state);
+            let suggested = dsp::suggested_preamp(&snapshot, dsp::SAMPLE_RATE);
+            Response::with_state(snapshot, suggested, shared.take_meters())
+        }
+        Err(e) => Response::error(e),
+    }
+}
+
+/// Client-Seite: eine Anfrage an den laufenden Daemon schicken.
+pub fn send(request: &Request) -> Result<Response> {
+    let path = socket_path();
+    let stream = UnixStream::connect(&path)
+        .with_context(|| format!("Keine Verbindung zu {}. Läuft `tinyeq daemon`?", path.display()))?;
+    let mut writer = stream.try_clone()?;
+    serde_json::to_writer(&mut writer, request)?;
+    writer.write_all(b"\n")?;
+    let mut line = String::new();
+    BufReader::new(stream).read_line(&mut line)?;
+    Ok(serde_json::from_str(&line)?)
+}

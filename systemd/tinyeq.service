@@ -1,0 +1,13 @@
+[Unit]
+Description=TinyEQ Parametric-EQ
+After=pipewire.service wireplumber.service
+Wants=pipewire.service
+
+[Service]
+# Ausgabegerät festlegen: --target alsa_output.usb-XXXX.analog-stereo anhängen
+ExecStart=%h/.cargo/bin/tinyeq daemon
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,160 @@
+//! TinyEQ: Live-Parametric-EQ als PipeWire-Node, steuerbar per CLI.
+#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
+
+mod dsp;
+mod protocol;
+mod state;
+
+#[cfg(target_os = "linux")]
+mod audio;
+#[cfg(target_os = "linux")]
+mod control;
+#[cfg(target_os = "linux")]
+mod net;
+#[cfg(target_os = "linux")]
+mod shared;
+
+use clap::{Parser, Subcommand, ValueEnum};
+
+use protocol::{Request, Response};
+use state::BandType;
+
+#[derive(Parser)]
+#[command(name = "tinyeq", version, about = "Live-Parametric-EQ für PipeWire")]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Startet den Daemon (PipeWire-Sink „TinyEQ“)
+    Daemon {
+        /// Ausgabegerät als node.name, z. B. alsa_output.usb-…; ohne Angabe der Default-Sink
+        #[arg(long)]
+        target: Option<String>,
+        /// TCP-Port für die App (WebSocket unter /ws)
+        #[arg(long, default_value_t = 7070)]
+        port: u16,
+    },
+    /// Zeigt Bänder, Preamp, Bypass und Pegel
+    Status,
+    /// Ändert ein Band (0–9); nicht angegebene Werte bleiben
+    Band {
+        id: usize,
+        #[arg(long = "type", value_enum)]
+        kind: Option<BandType>,
+        /// Frequenz in Hz
+        #[arg(long)]
+        freq: Option<f32>,
+        /// Gain in dB
+        #[arg(long, allow_negative_numbers = true)]
+        gain: Option<f32>,
+        #[arg(long)]
+        q: Option<f32>,
+        #[arg(long, conflicts_with = "off")]
+        on: bool,
+        #[arg(long)]
+        off: bool,
+    },
+    /// Setzt den Preamp in dB
+    Preamp {
+        #[arg(allow_negative_numbers = true)]
+        gain: f32,
+    },
+    /// Bypass an/aus; ohne Angabe umschalten
+    Bypass {
+        #[arg(value_enum)]
+        mode: Option<Switch>,
+    },
+    /// Setzt den Preamp auf den Auto-Gain-Vorschlag
+    AutoGain,
+    /// Setzt alles auf die Standardwerte zurück
+    Reset,
+    /// Schickt eine JSON-Anfrage direkt, z. B. '{"cmd":"get_state"}'
+    Raw { json: String },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Switch {
+    On,
+    Off,
+}
+
+fn main() -> anyhow::Result<()> {
+    run(Cli::parse().command)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn run(_: Command) -> anyhow::Result<()> {
+    anyhow::bail!("TinyEQ läuft nur unter Linux mit PipeWire")
+}
+
+#[cfg(target_os = "linux")]
+fn run(command: Command) -> anyhow::Result<()> {
+    let request = match command {
+        Command::Daemon { target, port } => return daemon(target, port),
+        Command::Status => Request::GetState,
+        Command::Band { id, kind, freq, gain, q, on, off } => Request::SetBand {
+            id,
+            kind,
+            freq,
+            gain,
+            q,
+            enabled: if on { Some(true) } else if off { Some(false) } else { None },
+        },
+        Command::Preamp { gain } => Request::SetPreamp { gain },
+        Command::Bypass { mode } => Request::Bypass { on: mode.map(|m| matches!(m, Switch::On)) },
+        Command::AutoGain => Request::AutoGain,
+        Command::Reset => Request::Reset,
+        Command::Raw { json } => serde_json::from_str(&json)?,
+    };
+    let response = control::send(&request)?;
+    if !response.ok {
+        anyhow::bail!("{}", response.error.unwrap_or_default());
+    }
+    print_status(&response);
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn daemon(target: Option<String>, port: u16) -> anyhow::Result<()> {
+    use std::sync::Arc;
+
+    let path = state::state_path();
+    let shared = Arc::new(shared::Shared::new(state::EqState::load(&path)));
+    control::spawn_server(shared.clone())?;
+    net::spawn(shared.clone(), port, path)?;
+    eprintln!(
+        "TinyEQ läuft: CLI über {}, App über ws://<host>:{port}/ws",
+        control::socket_path().display()
+    );
+    audio::run(shared, target.as_deref())
+}
+
+fn print_status(response: &Response) {
+    let Some(state) = &response.state else { return };
+    println!(
+        "Preamp {:+.1} dB   Bypass {}",
+        state.preamp,
+        if state.bypass { "an" } else { "aus" }
+    );
+    if let Some(suggested) = response.suggested_preamp {
+        println!("Auto-Gain-Vorschlag {suggested:+.1} dB");
+    }
+    if let Some(m) = &response.meters {
+        println!("Pegel L {:.1} / R {:.1} dBFS   Clips {}", m.peak_db[0], m.peak_db[1], m.clips);
+    }
+    println!();
+    println!(" #  Typ          Frequenz      Gain      Q  an");
+    for (i, b) in state.bands.iter().enumerate() {
+        println!(
+            "{i:>2}  {:<11} {:>8.0} Hz  {:>+6.1} dB  {:>5.2}  {}",
+            b.kind.label(),
+            b.freq,
+            b.gain,
+            b.q,
+            if b.enabled { "✓" } else { "–" }
+        );
+    }
+}
