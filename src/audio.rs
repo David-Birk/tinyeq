@@ -13,7 +13,7 @@ use pw::properties::properties;
 use pw::spa;
 use pw::spa::pod::Pod;
 use pw::spa::utils::Direction;
-use pw::stream::{Stream, StreamFlags};
+use pw::stream::{StreamFlags, StreamRc};
 
 use crate::dsp::{Eq, CHANNELS, SAMPLE_RATE};
 use crate::shared::Shared;
@@ -27,9 +27,9 @@ const DEFAULT_QUANTUM: usize = 1024;
 
 pub fn run(shared: Arc<Shared>, target: Option<&str>) -> Result<()> {
     pw::init();
-    let mainloop = pw::main_loop::MainLoop::new(None)?;
-    let context = pw::context::Context::new(&mainloop)?;
-    let core = context.connect(None)?;
+    let mainloop = pw::main_loop::MainLoopRc::new(None)?;
+    let context = pw::context::ContextRc::new(&mainloop, None)?;
+    let core = context.connect_rc(None)?;
 
     // Bricht die Verbindung zu PipeWire ab, beenden wir uns; systemd startet neu.
     let quit = mainloop.clone();
@@ -47,8 +47,8 @@ pub fn run(shared: Arc<Shared>, target: Option<&str>) -> Result<()> {
     let quantum = Arc::new(AtomicUsize::new(DEFAULT_QUANTUM));
 
     // --- Eingang: virtueller Sink ---------------------------------------------------------
-    let sink = Stream::new(
-        &core,
+    let sink = StreamRc::new(
+        core.clone(),
         "tinyeq",
         properties! {
             *pw::keys::MEDIA_TYPE => "Audio",
@@ -116,7 +116,7 @@ pub fn run(shared: Arc<Shared>, target: Option<&str>) -> Result<()> {
     if let Some(target) = target {
         playback_props.insert("target.object", target);
     }
-    let playback = Stream::new(&core, "tinyeq-output", playback_props)?;
+    let playback = StreamRc::new(core.clone(), "tinyeq-output", playback_props)?;
 
     let mut priming = true;
     let _playback_listener = playback
