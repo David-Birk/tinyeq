@@ -2,22 +2,25 @@
 //! Derselbe Satz Nachrichten geht in M2 über WebSocket.
 //!
 //! ```text
-//! {"cmd":"set_band","id":3,"type":"peak","freq":250,"gain":-3.5,"q":1.4}
+//! {"cmd":"set_band","id":3,"channel":"left","type":"peak","freq":250,"gain":-3.5,"q":1.4}
 //! {"ok":true,"state":{...},"suggested_preamp":0.0,"meters":{...}}
 //! ```
 
 use serde::{Deserialize, Serialize};
 
 use crate::dsp::{self, CHANNELS};
-use crate::state::{self, BandType, EqState, Presets, MAX_GAIN_DB, NUM_BANDS};
+use crate::state::{self, BandType, Channel, EqState, Presets, MAX_GAIN_DB, NUM_BANDS};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum Request {
     GetState,
-    /// Nicht angegebene Felder bleiben, wie sie sind.
+    /// Nicht angegebene Felder bleiben, wie sie sind. Ohne `channel` gilt die
+    /// Änderung für beide Kanäle.
     SetBand {
         id: usize,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        channel: Option<Channel>,
         #[serde(rename = "type", default, skip_serializing_if = "Option::is_none")]
         kind: Option<BandType>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -38,8 +41,12 @@ pub enum Request {
         on: Option<bool>,
     },
     AutoGain,
+    /// Kopiert alle Bänder von `from` auf den anderen Kanal.
+    CopyChannel {
+        from: Channel,
+    },
     Reset,
-    /// Speichert Bänder und Preamp unter `name`; ein vorhandenes Preset wird überschrieben.
+    /// Speichert Bänder (beider Kanäle) und Preamp unter `name`; ein vorhandenes Preset wird überschrieben.
     SavePreset {
         name: String,
     },
@@ -134,30 +141,36 @@ pub fn apply(state: &mut EqState, presets: &mut Presets, request: &Request) -> R
     let mut presets_changed = false;
     match request {
         Request::GetState => {}
-        &Request::SetBand { id, kind, freq, gain, q, enabled } => {
+        &Request::SetBand { id, channel, kind, freq, gain, q, enabled } => {
             finite("freq", freq)?;
             finite("gain", gain)?;
             finite("q", q)?;
-            let band = state
-                .bands
-                .get_mut(id)
-                .ok_or_else(|| format!("Band {id} gibt es nicht (0–{})", NUM_BANDS - 1))?;
-            if let Some(kind) = kind {
-                band.kind = kind;
+            if id >= NUM_BANDS {
+                return Err(format!("Band {id} gibt es nicht (0–{})", NUM_BANDS - 1));
             }
-            if let Some(freq) = freq {
-                band.freq = freq;
+            let targets: &[Channel] = match &channel {
+                Some(ch) => std::slice::from_ref(ch),
+                None => &Channel::ALL,
+            };
+            for ch in targets {
+                let band = &mut state.channels[ch.index()][id];
+                if let Some(kind) = kind {
+                    band.kind = kind;
+                }
+                if let Some(freq) = freq {
+                    band.freq = freq;
+                }
+                if let Some(gain) = gain {
+                    band.gain = gain;
+                }
+                if let Some(q) = q {
+                    band.q = q;
+                }
+                if let Some(enabled) = enabled {
+                    band.enabled = enabled;
+                }
+                *band = band.clamped();
             }
-            if let Some(gain) = gain {
-                band.gain = gain;
-            }
-            if let Some(q) = q {
-                band.q = q;
-            }
-            if let Some(enabled) = enabled {
-                band.enabled = enabled;
-            }
-            *band = band.clamped();
         }
         &Request::SetPreamp { gain } => {
             finite("gain", Some(gain))?;
@@ -165,6 +178,9 @@ pub fn apply(state: &mut EqState, presets: &mut Presets, request: &Request) -> R
         }
         &Request::Bypass { on } => state.bypass = on.unwrap_or(!state.bypass),
         Request::AutoGain => state.preamp = dsp::suggested_preamp(state, dsp::SAMPLE_RATE),
+        &Request::CopyChannel { from } => {
+            state.channels[from.other().index()] = state.channels[from.index()];
+        }
         Request::Reset => *state = EqState::default(),
         Request::SavePreset { name } => {
             let name = state::preset_name(name)?;
@@ -203,14 +219,19 @@ mod tests {
     }
 
     fn set_band_with(id: usize, kind: Option<BandType>, gain: Option<f32>) -> Request {
-        Request::SetBand { id, kind, freq: None, gain, q: None, enabled: None }
+        Request::SetBand { id, channel: None, kind, freq: None, gain, q: None, enabled: None }
     }
 
     #[test]
     fn parses_partial_set_band() {
         let request: Request = serde_json::from_str(r#"{"cmd":"set_band","id":2,"gain":-3}"#).unwrap();
-        let Request::SetBand { id, gain, kind, .. } = request else { panic!("{request:?}") };
-        assert_eq!((id, gain, kind), (2, Some(-3.0), None));
+        let Request::SetBand { id, gain, kind, channel, .. } = request else { panic!("{request:?}") };
+        assert_eq!((id, gain, kind, channel), (2, Some(-3.0), None, None));
+
+        let request: Request =
+            serde_json::from_str(r#"{"cmd":"set_band","id":2,"channel":"right","gain":-3}"#).unwrap();
+        let Request::SetBand { channel, .. } = request else { panic!("{request:?}") };
+        assert_eq!(channel, Some(Channel::Right));
     }
 
     #[test]
@@ -230,9 +251,43 @@ mod tests {
         let mut state = EqState::default();
         let request = set_band_with(0, Some(BandType::LowShelf), Some(99.0));
         assert!(apply(&mut state, &request).unwrap().state);
-        assert_eq!(state.bands[0].gain, MAX_GAIN_DB);
-        assert_eq!(state.bands[0].kind, BandType::LowShelf);
+        for bands in &state.channels {
+            assert_eq!(bands[0].gain, MAX_GAIN_DB);
+            assert_eq!(bands[0].kind, BandType::LowShelf);
+        }
         assert_eq!(apply(&mut state, &Request::GetState).unwrap(), Changes::default());
+    }
+
+    #[test]
+    fn set_band_with_channel_changes_only_that_channel() {
+        let mut state = EqState::default();
+        let request = Request::SetBand {
+            id: 2,
+            channel: Some(Channel::Right),
+            kind: None,
+            freq: Some(145.0),
+            gain: Some(-4.3),
+            q: Some(6.0),
+            enabled: None,
+        };
+        assert!(apply(&mut state, &request).unwrap().state);
+        assert_eq!(state.channels[0][2], EqState::default().channels[0][2]);
+        assert_eq!((state.channels[1][2].freq, state.channels[1][2].gain), (145.0, -4.3));
+
+        // Ohne Kanal: beide.
+        apply(&mut state, &set_band_with(4, None, Some(2.0))).unwrap();
+        assert_eq!(state.channels[0][4].gain, 2.0);
+        assert_eq!(state.channels[1][4].gain, 2.0);
+    }
+
+    #[test]
+    fn copy_channel_links_both_sides() {
+        let mut state = EqState::default();
+        state.channels[0][1].gain = -5.0;
+        assert!(!state.linked());
+        assert!(apply(&mut state, &Request::CopyChannel { from: Channel::Left }).unwrap().state);
+        assert!(state.linked());
+        assert_eq!(state.channels[1][1].gain, -5.0);
     }
 
     #[test]
@@ -250,7 +305,8 @@ mod tests {
         let mut presets = Presets::new();
         let name = |name: &str| name.to_string();
 
-        state.bands[1].gain = 5.0;
+        state.channels[0][1].gain = 5.0;
+        state.channels[1][1].gain = -2.0;
         state.bypass = true;
         let saved = super::apply(&mut state, &mut presets, &Request::SavePreset { name: name(" Bass ") });
         assert_eq!(saved.unwrap(), Changes { state: false, presets: true });
@@ -262,7 +318,8 @@ mod tests {
         super::apply(&mut state, &mut presets, &Request::Reset).unwrap();
         let loaded = super::apply(&mut state, &mut presets, &Request::LoadPreset { name: name("Bass") });
         assert_eq!(loaded.unwrap(), Changes { state: true, presets: false });
-        assert_eq!(state.bands[1].gain, 5.0);
+        assert_eq!(state.channels[0][1].gain, 5.0);
+        assert_eq!(state.channels[1][1].gain, -2.0, "Preset speichert beide Kanäle getrennt");
         assert!(!state.bypass, "Bypass gehört nicht zum Preset");
 
         let deleted = super::apply(&mut state, &mut presets, &Request::DeletePreset { name: name("Bass") });

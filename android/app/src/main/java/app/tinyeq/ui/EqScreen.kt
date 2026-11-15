@@ -59,6 +59,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.tinyeq.Band
 import app.tinyeq.BandType
+import app.tinyeq.Channel
+import app.tinyeq.ChannelMode
 import app.tinyeq.Connection
 import app.tinyeq.DEFAULT_PORT
 import app.tinyeq.EqState
@@ -85,6 +87,7 @@ fun EqScreen(vm: EqViewModel = viewModel()) {
     val discovered by vm.discovered.collectAsStateWithLifecycle()
     val presets by vm.presets.collectAsStateWithLifecycle()
     val activePreset by vm.activePreset.collectAsStateWithLifecycle()
+    val mode by vm.mode.collectAsStateWithLifecycle()
     var showConnect by remember { mutableStateOf(false) }
     var showSavePreset by remember { mutableStateOf(false) }
     var presetToDelete by remember { mutableStateOf<String?>(null) }
@@ -110,7 +113,8 @@ fun EqScreen(vm: EqViewModel = viewModel()) {
             if (s == null) {
                 Waiting(connection, Modifier.weight(1f)) { showConnect = true }
             } else {
-                val index = selected.coerceIn(0, s.bands.lastIndex)
+                val bands = s.bands(mode.shown)
+                val index = selected.coerceIn(0, bands.lastIndex)
                 PresetStrip(
                     presets = presets,
                     active = activePreset,
@@ -119,8 +123,17 @@ fun EqScreen(vm: EqViewModel = viewModel()) {
                     onDelete = { presetToDelete = it },
                     onSaveNew = { showSavePreset = true },
                 )
+                ChannelRow(
+                    mode = mode,
+                    linked = s.linked,
+                    onMode = vm::setMode,
+                    onCopy = vm::copyChannel,
+                )
                 EqCurve(
-                    state = s,
+                    bands = bands,
+                    bypass = s.bypass,
+                    // Bei getrennten Kanälen den anderen zum Vergleich mitzeichnen.
+                    otherBands = if (s.linked) null else s.bands(mode.shown.other),
                     selected = index,
                     onSelect = vm::select,
                     onDragStart = vm::startDrag,
@@ -130,10 +143,10 @@ fun EqScreen(vm: EqViewModel = viewModel()) {
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                 )
                 LevelMeter(meters, clipping)
-                BandChips(s, index, vm::select)
+                BandChips(bands, index, vm::select)
                 BandPanel(
                     index = index,
-                    band = s.bands[index],
+                    band = bands[index],
                     onEdit = { vm.editBand(index, it) },
                     onCommit = { vm.commitBand(index, it) },
                     onFinished = vm::endDrag,
@@ -374,13 +387,55 @@ private fun MeterBar(db: Float) {
     }
 }
 
+/**
+ * Auswahl, welcher Kanal bearbeitet wird. Bei „L + R“ gehen Änderungen an beide Kanäle;
+ * sind die Kanäle verschieden, überschreibt eine Änderung dort das Band auf beiden Seiten.
+ */
 @Composable
-private fun BandChips(state: EqState, selected: Int, onSelect: (Int) -> Unit) {
+private fun ChannelRow(
+    mode: ChannelMode,
+    linked: Boolean,
+    onMode: (ChannelMode) -> Unit,
+    onCopy: (Channel) -> Unit,
+) {
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            for (m in ChannelMode.entries) {
+                FilterChip(
+                    selected = mode == m,
+                    onClick = { onMode(m) },
+                    label = { Text(m.label) },
+                )
+            }
+            val channel = mode.channel
+            if (channel != null) {
+                TextButton(onClick = { onCopy(channel) }, enabled = !linked) {
+                    Text("${channel.label} → ${channel.other.label} kopieren")
+                }
+            }
+        }
+        if (mode == ChannelMode.BOTH && !linked) {
+            Text(
+                "L und R sind verschieden – Änderungen hier setzen das Band auf beiden Kanälen gleich. Angezeigt: L.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 4.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun BandChips(bands: List<Band>, selected: Int, onSelect: (Int) -> Unit) {
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        state.bands.forEachIndexed { i, band ->
+        bands.forEachIndexed { i, band ->
             val color = bandColor(i).copy(alpha = if (band.enabled) 1f else 0.35f)
             Box(
                 Modifier
@@ -494,7 +549,7 @@ private fun PreampRow(
     onAutoGain: () -> Unit,
     onBypass: () -> Unit,
 ) {
-    val suggested = remember(state.bands) { suggestedPreamp(state.bands) }
+    val suggested = remember(state.channels) { state.suggestedPreamp() }
     Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Preamp", Modifier.width(72.dp), style = MaterialTheme.typography.bodyMedium)

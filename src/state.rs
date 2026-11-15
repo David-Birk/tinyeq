@@ -1,4 +1,7 @@
 //! EQ-Zustand, wie er gespeichert und über das Protokoll ausgetauscht wird.
+//!
+//! Jeder Kanal (links, rechts) hat seine eigenen `NUM_BANDS` Bänder.
+//! Preamp und Bypass gelten für beide Kanäle.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -8,6 +11,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 pub const NUM_BANDS: usize = 10;
+pub const CHANNELS: usize = 2;
 pub const MAX_GAIN_DB: f32 = 24.0;
 pub const MAX_PRESET_NAME: usize = 40;
 
@@ -38,6 +42,41 @@ impl BandType {
     }
 }
 
+/// Ein Ausgangskanal. Im JSON `"left"` / `"right"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
+#[serde(rename_all = "snake_case")]
+pub enum Channel {
+    #[value(alias = "l")]
+    Left,
+    #[value(alias = "r")]
+    Right,
+}
+
+impl Channel {
+    pub const ALL: [Channel; CHANNELS] = [Channel::Left, Channel::Right];
+
+    pub fn index(self) -> usize {
+        match self {
+            Channel::Left => 0,
+            Channel::Right => 1,
+        }
+    }
+
+    pub fn other(self) -> Channel {
+        match self {
+            Channel::Left => Channel::Right,
+            Channel::Right => Channel::Left,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Channel::Left => "Links",
+            Channel::Right => "Rechts",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Band {
     #[serde(rename = "type")]
@@ -59,34 +98,71 @@ impl Band {
     }
 }
 
+pub type Bands = [Band; NUM_BANDS];
+/// `[0]` links, `[1]` rechts.
+pub type ChannelBands = [Bands; CHANNELS];
+
+/// Liest `channels` oder, im alten Format, `bands` für beide Kanäle.
+fn channels_or_legacy(channels: Option<ChannelBands>, bands: Option<Bands>) -> ChannelBands {
+    channels
+        .or_else(|| bands.map(|b| [b; CHANNELS]))
+        .unwrap_or_else(|| EqState::default().channels)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(from = "StateRepr")]
 pub struct EqState {
-    pub bands: [Band; NUM_BANDS],
+    pub channels: ChannelBands,
     pub preamp: f32,
     pub bypass: bool,
 }
 
+/// Lesen auch des alten Formats mit nur einem Bandsatz (`bands`) für beide Kanäle.
+#[derive(Deserialize)]
+struct StateRepr {
+    #[serde(default)]
+    channels: Option<ChannelBands>,
+    #[serde(default)]
+    bands: Option<Bands>,
+    #[serde(default)]
+    preamp: f32,
+    #[serde(default)]
+    bypass: bool,
+}
+
+impl From<StateRepr> for EqState {
+    fn from(r: StateRepr) -> EqState {
+        EqState { channels: channels_or_legacy(r.channels, r.bands), preamp: r.preamp, bypass: r.bypass }
+    }
+}
+
 impl Default for EqState {
     fn default() -> Self {
-        EqState {
-            bands: DEFAULT_FREQS.map(|freq| Band {
-                kind: BandType::Peak,
-                freq,
-                gain: 0.0,
-                q: 1.0,
-                enabled: true,
-            }),
-            preamp: 0.0,
-            bypass: false,
-        }
+        let bands = DEFAULT_FREQS.map(|freq| Band {
+            kind: BandType::Peak,
+            freq,
+            gain: 0.0,
+            q: 1.0,
+            enabled: true,
+        });
+        EqState { channels: [bands; CHANNELS], preamp: 0.0, bypass: false }
     }
 }
 
 impl EqState {
+    pub fn bands(&self, channel: Channel) -> &Bands {
+        &self.channels[channel.index()]
+    }
+
+    /// Haben beide Kanäle dieselben Bänder?
+    pub fn linked(&self) -> bool {
+        self.channels.iter().all(|c| *c == self.channels[0])
+    }
+
     /// Lädt den gespeicherten Zustand, bei Fehlern die Standardwerte.
     pub fn load(path: &Path) -> EqState {
         let mut state: EqState = read_json(path).unwrap_or_default();
-        state.bands = clamp_bands(state.bands);
+        state.channels = clamp_channels(state.channels);
         state.preamp = state.preamp.clamp(-MAX_GAIN_DB, MAX_GAIN_DB);
         state
     }
@@ -96,21 +172,39 @@ impl EqState {
     }
 
     pub fn preset(&self) -> Preset {
-        Preset { bands: self.bands, preamp: self.preamp }
+        Preset { channels: self.channels, preamp: self.preamp }
     }
 
     /// Übernimmt Bänder und Preamp; Bypass bleibt, wie er ist.
     pub fn apply_preset(&mut self, preset: &Preset) {
-        self.bands = preset.bands;
+        self.channels = preset.channels;
         self.preamp = preset.preamp;
     }
 }
 
-/// Gespeicherte Einstellung: Bänder und Preamp, ohne Bypass.
+/// Gespeicherte Einstellung: Bänder beider Kanäle und Preamp, ohne Bypass.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(from = "PresetRepr")]
 pub struct Preset {
-    pub bands: [Band; NUM_BANDS],
+    pub channels: ChannelBands,
     pub preamp: f32,
+}
+
+/// Alte Presets haben nur `bands`; die gelten dann für beide Kanäle.
+#[derive(Deserialize)]
+struct PresetRepr {
+    #[serde(default)]
+    channels: Option<ChannelBands>,
+    #[serde(default)]
+    bands: Option<Bands>,
+    #[serde(default)]
+    preamp: f32,
+}
+
+impl From<PresetRepr> for Preset {
+    fn from(r: PresetRepr) -> Preset {
+        Preset { channels: channels_or_legacy(r.channels, r.bands), preamp: r.preamp }
+    }
 }
 
 /// Presets nach Namen, alphabetisch sortiert.
@@ -120,7 +214,7 @@ pub type Presets = BTreeMap<String, Preset>;
 pub fn load_presets(path: &Path) -> Presets {
     let mut presets: Presets = read_json(path).unwrap_or_default();
     for preset in presets.values_mut() {
-        preset.bands = clamp_bands(preset.bands);
+        preset.channels = clamp_channels(preset.channels);
         preset.preamp = preset.preamp.clamp(-MAX_GAIN_DB, MAX_GAIN_DB);
     }
     presets
@@ -151,8 +245,8 @@ pub fn preset_name(name: &str) -> Result<String, String> {
     Ok(name.to_string())
 }
 
-fn clamp_bands(bands: [Band; NUM_BANDS]) -> [Band; NUM_BANDS] {
-    bands.map(Band::clamped)
+fn clamp_channels(channels: ChannelBands) -> ChannelBands {
+    channels.map(|bands| bands.map(Band::clamped))
 }
 
 /// `None`, wenn die Datei fehlt oder nicht lesbar ist; Letzteres wird gemeldet.
@@ -204,7 +298,7 @@ mod tests {
     #[test]
     fn matches_preset_ignoring_bypass() {
         let mut state = EqState::default();
-        state.bands[2].gain = 4.0;
+        state.channels[0][2].gain = 4.0;
         let mut presets = Presets::new();
         presets.insert("Bass".into(), state.preset());
         state.bypass = true;
@@ -219,5 +313,50 @@ mod tests {
         assert!(preset_name("   ").is_err());
         assert!(preset_name("a\nb").is_err());
         assert!(preset_name(&"x".repeat(MAX_PRESET_NAME + 1)).is_err());
+    }
+
+    #[test]
+    fn roundtrip_keeps_channels_separate() {
+        let mut state = EqState::default();
+        state.channels[1][2].gain = -4.5;
+        let json = serde_json::to_string(&state).unwrap();
+        let back: EqState = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, state);
+        assert!(!back.linked());
+    }
+
+    /// Wandelt neues JSON (`channels`) ins alte Format mit `bands` = linker Kanal.
+    fn to_legacy(mut value: serde_json::Value) -> serde_json::Value {
+        let obj = value.as_object_mut().unwrap();
+        let channels = obj.remove("channels").unwrap();
+        obj.insert("bands".into(), channels[0].clone());
+        value
+    }
+
+    #[test]
+    fn loads_old_single_band_state_for_both_channels() {
+        let mut state = EqState::default();
+        state.channels[0][3].gain = -3.0;
+        state.preamp = -2.0;
+        let old = to_legacy(serde_json::to_value(state).unwrap());
+
+        let loaded: EqState = serde_json::from_value(old).unwrap();
+        assert_eq!(loaded.channels[0][3].gain, -3.0);
+        assert_eq!(loaded.channels[1][3].gain, -3.0);
+        assert_eq!(loaded.preamp, -2.0);
+        assert!(loaded.linked());
+    }
+
+    #[test]
+    fn loads_old_presets_for_both_channels() {
+        let mut state = EqState::default();
+        state.channels[0][5].gain = 1.1;
+        let mut presets = serde_json::Map::new();
+        presets.insert("Alt".into(), to_legacy(serde_json::to_value(state.preset()).unwrap()));
+
+        let loaded: Presets = serde_json::from_value(serde_json::Value::Object(presets)).unwrap();
+        let preset = loaded["Alt"];
+        assert_eq!(preset.channels[0][5].gain, 1.1);
+        assert_eq!(preset.channels[1][5].gain, 1.1);
     }
 }

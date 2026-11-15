@@ -1,4 +1,5 @@
-//! Biquads nach dem RBJ Audio-EQ-Cookbook und der geglättete 10-Band-EQ.
+//! Biquads nach dem RBJ Audio-EQ-Cookbook und der geglättete 10-Band-EQ,
+//! mit eigenen Bändern für jeden Kanal.
 //!
 //! Glättung: Frequenz (logarithmisch), Gain und Q laufen mit einem One-Pole-Filter
 //! auf ihr Ziel zu, die Koeffizienten werden alle `BLOCK` Frames neu berechnet.
@@ -7,10 +8,10 @@
 
 use std::f64::consts::PI;
 
-use crate::state::{Band, BandType, EqState, NUM_BANDS};
+use crate::state::{Band, BandType, Bands, EqState, NUM_BANDS};
+pub use crate::state::CHANNELS;
 
 pub const SAMPLE_RATE: f64 = 48_000.0;
-pub const CHANNELS: usize = 2;
 
 /// Koeffizienten werden alle `BLOCK` Frames neu berechnet.
 const BLOCK: usize = 32;
@@ -104,26 +105,28 @@ impl Band {
     }
 }
 
-/// Summe aller aktiven Bänder ohne Preamp, in dB.
-pub fn bands_response_db(state: &EqState, freq: f64, fs: f64) -> f64 {
-    state
-        .bands
+/// Summe aller aktiven Bänder eines Kanals ohne Preamp, in dB.
+pub fn bands_response_db(bands: &Bands, freq: f64, fs: f64) -> f64 {
+    bands
         .iter()
         .filter(|b| b.enabled)
         .map(|b| b.coeffs(fs).magnitude_db(freq, fs))
         .sum()
 }
 
-/// Preamp, der den höchsten Boost der Kurve genau ausgleicht (nie positiv).
+/// Preamp, der den höchsten Boost beider Kanäle genau ausgleicht (nie positiv).
 pub fn suggested_preamp(state: &EqState, fs: f64) -> f32 {
     const POINTS: usize = 256;
     let (lo, hi) = (20f64.ln(), 20_000f64.ln());
-    let grid = (0..POINTS).map(|i| (lo + (hi - lo) * i as f64 / (POINTS - 1) as f64).exp());
-    // Die Mittenfrequenzen dazunehmen, damit schmale Peaks nicht zwischen die Rasterpunkte fallen.
-    let centers = state.bands.iter().filter(|b| b.enabled).map(|b| b.freq as f64);
-    let max = grid
-        .chain(centers)
-        .map(|f| bands_response_db(state, f, fs))
+    let max = state
+        .channels
+        .iter()
+        .flat_map(|bands| {
+            let grid = (0..POINTS).map(move |i| (lo + (hi - lo) * i as f64 / (POINTS - 1) as f64).exp());
+            // Die Mittenfrequenzen dazunehmen, damit schmale Peaks nicht zwischen die Rasterpunkte fallen.
+            let centers = bands.iter().filter(|b| b.enabled).map(|b| b.freq as f64);
+            grid.chain(centers).map(move |f| bands_response_db(bands, f, fs))
+        })
         .fold(f64::NEG_INFINITY, f64::max);
     (-max).min(0.0) as f32
 }
@@ -189,7 +192,8 @@ struct BandProc {
     log_q: f64,
     mix: Ramp,
     coeffs: Coeffs,
-    state: [Tdf2; CHANNELS],
+    /// Jedes Band gehört zu genau einem Kanal.
+    state: Tdf2,
 }
 
 impl BandProc {
@@ -202,7 +206,7 @@ impl BandProc {
             log_q: 0.0,
             mix: Ramp::new(if band.enabled { 1.0 } else { 0.0 }),
             coeffs: Coeffs::IDENTITY,
-            state: [Tdf2::default(); CHANNELS],
+            state: Tdf2::default(),
         };
         p.snap(fs);
         p
@@ -237,7 +241,7 @@ impl BandProc {
             if !self.at_target() {
                 self.snap(fs);
             }
-            self.state = [Tdf2::default(); CHANNELS];
+            self.state = Tdf2::default();
             return;
         }
 
@@ -257,7 +261,8 @@ impl BandProc {
 pub struct Eq {
     fs: f64,
     k: f64,
-    bands: [BandProc; NUM_BANDS],
+    /// `bands[ch]` ist die Filterkette für Kanal `ch`.
+    bands: [[BandProc; NUM_BANDS]; CHANNELS],
     preamp: Ramp,
     wet: Ramp,
 }
@@ -267,7 +272,9 @@ impl Eq {
         Eq {
             fs,
             k: 1.0 - (-(BLOCK as f64) / (SMOOTH_TAU * fs)).exp(),
-            bands: std::array::from_fn(|i| BandProc::new(state.bands[i], fs)),
+            bands: std::array::from_fn(|ch| {
+                std::array::from_fn(|i| BandProc::new(state.channels[ch][i], fs))
+            }),
             preamp: Ramp::new(db_to_lin(state.preamp)),
             wet: Ramp::new(if state.bypass { 0.0 } else { 1.0 }),
         }
@@ -275,8 +282,10 @@ impl Eq {
 
     /// Neues Ziel setzen; der EQ läuft geglättet dorthin.
     pub fn set_state(&mut self, state: &EqState) {
-        for (proc, band) in self.bands.iter_mut().zip(state.bands.iter()) {
-            proc.target = *band;
+        for (procs, bands) in self.bands.iter_mut().zip(state.channels.iter()) {
+            for (proc, band) in procs.iter_mut().zip(bands.iter()) {
+                proc.target = *band;
+            }
         }
         self.preamp.target = db_to_lin(state.preamp);
         self.wet.target = if state.bypass { 0.0 } else { 1.0 };
@@ -294,7 +303,7 @@ impl Eq {
         if frames == 0 {
             return;
         }
-        for band in &mut self.bands {
+        for band in self.bands.iter_mut().flatten() {
             band.update(self.k, self.fs);
         }
         self.preamp.step(self.k);
@@ -307,9 +316,9 @@ impl Eq {
             for (ch, sample) in frame.iter_mut().enumerate() {
                 let dry = *sample as f64;
                 let mut x = dry * gain;
-                for band in self.bands.iter_mut().filter(|b| b.active()) {
+                for band in self.bands[ch].iter_mut().filter(|b| b.active()) {
                     let mix = band.mix.at(t);
-                    let y = band.state[ch].tick(&band.coeffs, x);
+                    let y = band.state.tick(&band.coeffs, x);
                     x += mix * (y - x);
                 }
                 *sample = (dry + wet * (x - dry)) as f32;
@@ -328,17 +337,20 @@ mod tests {
 
     const FS: f64 = SAMPLE_RATE;
 
+    /// Setzt Band `id` auf beiden Kanälen.
     fn state_with(id: usize, kind: BandType, freq: f32, gain: f32, q: f32) -> EqState {
         let mut state = EqState::default();
-        state.bands[id] = Band { kind, freq, gain, q, enabled: true };
+        for bands in &mut state.channels {
+            bands[id] = Band { kind, freq, gain, q, enabled: true };
+        }
         state
     }
 
-    /// Schickt einen Sinus durch den EQ und misst die Verstärkung in der zweiten Hälfte.
-    fn sine_gain_db(eq: &mut Eq, freq: f64) -> f64 {
+    /// Schickt einen Sinus durch den EQ und misst die Verstärkung je Kanal in der zweiten Hälfte.
+    fn sine_gain_db_per_channel(eq: &mut Eq, freq: f64) -> [f64; CHANNELS] {
         let amp = 0.25;
         let n = (FS * 0.5) as usize;
-        let mut peak = 0.0f64;
+        let mut peak = [0.0f64; CHANNELS];
         for start in (0..n).step_by(1024) {
             let frames = 1024.min(n - start);
             let mut buf: Vec<f32> = (0..frames)
@@ -349,10 +361,19 @@ mod tests {
                 .collect();
             eq.process(&mut buf);
             if start >= n / 2 {
-                peak = buf.iter().fold(peak, |m, &s| m.max(s.abs() as f64));
+                for frame in buf.chunks_exact(CHANNELS) {
+                    for (p, &s) in peak.iter_mut().zip(frame) {
+                        *p = p.max(s.abs() as f64);
+                    }
+                }
             }
         }
-        20.0 * (peak / amp).log10()
+        peak.map(|p| 20.0 * (p / amp).log10())
+    }
+
+    /// Verstärkung des lautesten Kanals.
+    fn sine_gain_db(eq: &mut Eq, freq: f64) -> f64 {
+        sine_gain_db_per_channel(eq, freq).into_iter().fold(f64::NEG_INFINITY, f64::max)
     }
 
     #[test]
@@ -410,6 +431,32 @@ mod tests {
     fn eq_matches_designed_gain() {
         let mut eq = Eq::new(&state_with(5, BandType::Peak, 1000.0, 6.0, 1.0), FS);
         assert!((sine_gain_db(&mut eq, 1000.0) - 6.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn channels_are_equalized_independently() {
+        let mut state = EqState::default();
+        state.channels[0][2] = Band { kind: BandType::Peak, freq: 128.5, gain: -4.7, q: 6.0, enabled: true };
+        state.channels[1][2] = Band { kind: BandType::Peak, freq: 144.6, gain: -4.3, q: 6.0, enabled: true };
+        let mut eq = Eq::new(&state, FS);
+
+        for freq in [128.5, 144.6, 1000.0] {
+            let [l, r] = sine_gain_db_per_channel(&mut eq, freq);
+            let want_l = bands_response_db(&state.channels[0], freq, FS);
+            let want_r = bands_response_db(&state.channels[1], freq, FS);
+            assert!((l - want_l).abs() < 0.1, "L bei {freq} Hz: {l}, erwartet {want_l}");
+            assert!((r - want_r).abs() < 0.1, "R bei {freq} Hz: {r}, erwartet {want_r}");
+        }
+        // Und die Kanäle unterscheiden sich tatsächlich.
+        assert!((bands_response_db(&state.channels[0], 128.5, FS) + 4.7).abs() < 1e-3);
+        assert!(bands_response_db(&state.channels[1], 128.5, FS) > -2.0);
+    }
+
+    #[test]
+    fn suggested_preamp_uses_louder_channel() {
+        let mut state = EqState::default();
+        state.channels[1][3] = Band { kind: BandType::Peak, freq: 250.0, gain: 6.0, q: 1.0, enabled: true };
+        assert!((suggested_preamp(&state, FS) + 6.0).abs() < 0.05);
     }
 
     #[test]

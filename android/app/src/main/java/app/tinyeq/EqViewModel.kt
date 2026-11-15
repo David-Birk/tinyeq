@@ -52,6 +52,11 @@ class EqViewModel(app: Application) : AndroidViewModel(app) {
     private val _selected = MutableStateFlow(0)
     val selected: StateFlow<Int> = _selected.asStateFlow()
 
+    private val _mode = MutableStateFlow(ChannelMode.BOTH)
+    val mode: StateFlow<ChannelMode> = _mode.asStateFlow()
+    /** Beim ersten Zustand: sind die Kanäle verschieden, mit „Links“ starten. */
+    private var modeChosen = false
+
     private val _discovered = MutableStateFlow<List<TinyHost>>(emptyList())
     val discovered: StateFlow<List<TinyHost>> = _discovered.asStateFlow()
 
@@ -60,7 +65,8 @@ class EqViewModel(app: Application) : AndroidViewModel(app) {
 
     private var draggingBand: Int? = null
     private var draggingPreamp = false
-    private val dirtyBands = mutableSetOf<Int>()
+    /** Geänderte, noch nicht gesendete Bänder: Modus (welche Kanäle) und Index. */
+    private val dirtyBands = mutableSetOf<Pair<ChannelMode, Int>>()
     private var dirtyPreamp = false
     private var lastClips = -1L
     private var clipUntil = 0L
@@ -89,6 +95,22 @@ class EqViewModel(app: Application) : AndroidViewModel(app) {
 
     fun select(index: Int) {
         _selected.value = index
+    }
+
+    /** Wechselt zwischen L + R, Links und Rechts. Offene Änderungen gehen vorher raus. */
+    fun setMode(mode: ChannelMode) {
+        flush()
+        modeChosen = true
+        _mode.value = mode
+    }
+
+    /** Übernimmt alle Bänder von [from] auf den anderen Kanal. */
+    fun copyChannel(from: Channel) {
+        flush()
+        _state.update { s ->
+            s?.copy(channels = s.channels.toMutableList().also { it[from.other.index] = it[from.index] })
+        }
+        client.send(Requests.copyChannel(from))
     }
 
     fun startDrag(index: Int) {
@@ -163,17 +185,19 @@ class EqViewModel(app: Application) : AndroidViewModel(app) {
         client.send(Requests.simple("reset"))
     }
 
+    /** Ändert das angezeigte Band; im Modus L + R landet das Ergebnis auf beiden Kanälen. */
     private fun updateBand(index: Int, change: (Band) -> Band) {
+        val mode = _mode.value
         _state.update { s ->
-            s?.copy(bands = s.bands.toMutableList().also { it[index] = change(it[index]).clamped() })
+            s?.withBand(mode, index, change(s.bands(mode.shown)[index]).clamped())
         }
-        dirtyBands += index
+        dirtyBands += mode to index
         _activePreset.value = null
     }
 
     private fun flush() {
         val s = _state.value ?: return
-        for (i in dirtyBands) client.send(Requests.setBand(i, s.bands[i]))
+        for ((mode, i) in dirtyBands) client.send(Requests.setBand(i, s.bands(mode.shown)[i], mode.channel))
         dirtyBands.clear()
         if (dirtyPreamp) {
             client.send(Requests.setPreamp(s.preamp))
@@ -188,17 +212,24 @@ class EqViewModel(app: Application) : AndroidViewModel(app) {
                 val incoming = event.state
                 val editing = draggingBand != null || dirtyBands.isNotEmpty() || draggingPreamp || dirtyPreamp
                 _activePreset.value = if (editing) null else event.preset
-                _state.value = if (local == null || local.bands.size != incoming.bands.size) {
+                if (!modeChosen) {
+                    modeChosen = true
+                    if (!incoming.linked) _mode.value = ChannelMode.LEFT
+                }
+                val sameShape = local != null &&
+                    local.channels.size == incoming.channels.size &&
+                    local.channels.indices.all { local.channels[it].size == incoming.channels[it].size }
+                _state.value = if (local == null || !sameShape) {
                     incoming
                 } else {
                     incoming.copy(
-                        bands = incoming.bands.mapIndexed { i, b ->
-                            if (i == draggingBand || i in dirtyBands) local.bands[i] else b
+                        channels = incoming.channels.mapIndexed { ch, bands ->
+                            bands.mapIndexed { i, b -> if (isBusy(ch, i)) local.channels[ch][i] else b }
                         },
                         preamp = if (draggingPreamp || dirtyPreamp) local.preamp else incoming.preamp,
                     )
                 }
-                _selected.update { it.coerceIn(0, incoming.bands.lastIndex) }
+                _selected.update { it.coerceIn(0, incoming.channels[0].lastIndex) }
             }
             is ServerEvent.Meters -> {
                 val now = SystemClock.uptimeMillis()
@@ -210,6 +241,13 @@ class EqViewModel(app: Application) : AndroidViewModel(app) {
             is ServerEvent.Presets -> _presets.value = event.presets
             is ServerEvent.Error -> _messages.tryEmit(event.error)
         }
+    }
+
+    /** Wird Band [index] auf Kanal [ch] gerade gezogen oder wartet es aufs Senden? */
+    private fun isBusy(ch: Int, index: Int): Boolean {
+        fun ChannelMode.covers() = channel == null || channel.index == ch
+        return (index == draggingBand && _mode.value.covers()) ||
+            dirtyBands.any { (mode, i) -> i == index && mode.covers() }
     }
 
     override fun onCleared() {

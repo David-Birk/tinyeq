@@ -11,8 +11,8 @@ Spotify ─▶ Sink „TinyEQ“ ─▶ [EQ] ─▶ Stream „TinyEQ Ausgang“ 
 
 | Teil | Ordner | Stand |
 |---|---|---|
-| Daemon (Rust) | `src/` | M1 + M2: 10 Bänder, Smoothing, Preamp, Bypass, Pegel, CLI, WebSocket; M4: Presets |
-| Android-App (Kotlin/Compose) | [`android/`](android/README.md) | M3: Kurven-Editor, Bänder ziehen, Verbindung per mDNS; M4: Preset-Leiste |
+| Daemon (Rust) | `src/` | M1 + M2: 10 Bänder je Kanal (L/R getrennt), Smoothing, Preamp, Bypass, Pegel, CLI, WebSocket; M4: Presets |
+| Android-App (Kotlin/Compose) | [`android/`](android/README.md) | M3: Kurven-Editor, Bänder ziehen, L + R / Links / Rechts, Verbindung per mDNS; M4: Preset-Leiste |
 | mDNS-Ankündigung | `avahi/` | Avahi-Service-Datei |
 
 ## Daemon bauen (auf dem Tiny)
@@ -68,10 +68,15 @@ journalctl --user -u tinyeq -f
 ## CLI
 
 Bänder sind hier 0–9 (in der App 1–10). Standard: 32 Hz … 16 kHz, Peak, Q 1.
+Jeder Kanal hat eigene 10 Bänder. Ohne `--channel` gilt eine Änderung für beide,
+mit `--channel left` (`-c l`) bzw. `--channel right` (`-c r`) nur für einen.
 
 ```bash
 tinyeq status
-tinyeq band 1 --gain 6                       # +6 dB bei 64 Hz
+tinyeq band 1 --gain 6                       # +6 dB bei 64 Hz, beide Kanäle
+tinyeq band 2 -c l --freq 128.5 --gain -4.7 --q 6   # nur links
+tinyeq band 2 -c r --freq 144.6 --gain -4.3 --q 6   # nur rechts
+tinyeq copy left                             # Bänder von links nach rechts kopieren
 tinyeq band 5 --gain -4 --freq 1200 --q 2
 tinyeq band 0 --type low-shelf --freq 80 --gain 3 --q 0.7
 tinyeq band 9 --off
@@ -85,7 +90,7 @@ tinyeq preset load Abend
 tinyeq preset delete Abend
 ```
 
-Ein Preset enthält Bänder und Preamp, aber nicht den Bypass.
+Ein Preset enthält die Bänder beider Kanäle und den Preamp, aber nicht den Bypass.
 
 Typen: `peak`, `low-shelf`, `high-shelf`, `low-pass`, `high-pass`, `notch`.
 
@@ -97,14 +102,19 @@ Die App und die CLI schicken dieselben Anfragen.
 | `cmd` | Felder |
 |---|---|
 | `get_state` | |
-| `set_band` | `id`, optional `type`, `freq`, `gain`, `q`, `enabled` |
+| `set_band` | `id`, optional `channel` (`left`/`right`, ohne: beide), `type`, `freq`, `gain`, `q`, `enabled` |
 | `set_preamp` | `gain` |
 | `bypass` | optional `on` (ohne: umschalten) |
 | `auto_gain` | |
+| `copy_channel` | `from` (`left`/`right`): alle Bänder auf den anderen Kanal kopieren |
 | `reset` | |
 | `save_preset` | `name` (max. 40 Zeichen; überschreibt ein vorhandenes) |
 | `load_preset` | `name` |
 | `delete_preset` | `name` |
+
+Der Zustand enthält `channels`: zwei Listen mit je 10 Bändern (`[0]` links,
+`[1]` rechts). Preamp und Bypass gelten für beide. Eine alte `state.json` oder
+alte Presets mit nur `bands` werden beim Start für beide Kanäle übernommen.
 
 Unix-Socket-Antwort: `{"ok":true,"state":{…},"suggested_preamp":-6.0,"meters":{…},"preset":"Abend","presets":["Abend"]}`
 oder `{"ok":false,"error":"…"}`.

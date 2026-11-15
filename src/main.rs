@@ -17,7 +17,7 @@ mod shared;
 use clap::{Parser, Subcommand, ValueEnum};
 
 use protocol::{Request, Response};
-use state::BandType;
+use state::{BandType, Channel};
 
 #[derive(Parser)]
 #[command(name = "tinyeq", version, about = "Live-Parametric-EQ für PipeWire")]
@@ -42,6 +42,9 @@ enum Command {
     /// Ändert ein Band (0–9); nicht angegebene Werte bleiben
     Band {
         id: usize,
+        /// Nur diesen Kanal ändern (left/l, right/r); ohne Angabe beide
+        #[arg(long, short, value_enum)]
+        channel: Option<Channel>,
         #[arg(long = "type", value_enum)]
         kind: Option<BandType>,
         /// Frequenz in Hz
@@ -69,6 +72,12 @@ enum Command {
     },
     /// Setzt den Preamp auf den Auto-Gain-Vorschlag
     AutoGain,
+    /// Kopiert alle Bänder eines Kanals auf den anderen
+    Copy {
+        /// Quelle (left/l oder right/r)
+        #[arg(value_enum)]
+        from: Channel,
+    },
     /// Setzt alles auf die Standardwerte zurück
     Reset,
     /// Presets anzeigen, speichern, laden, löschen
@@ -111,8 +120,9 @@ fn run(command: Command) -> anyhow::Result<()> {
     let request = match command {
         Command::Daemon { target, port } => return daemon(target, port),
         Command::Status => Request::GetState,
-        Command::Band { id, kind, freq, gain, q, on, off } => Request::SetBand {
+        Command::Band { id, channel, kind, freq, gain, q, on, off } => Request::SetBand {
             id,
+            channel,
             kind,
             freq,
             gain,
@@ -122,6 +132,7 @@ fn run(command: Command) -> anyhow::Result<()> {
         Command::Preamp { gain } => Request::SetPreamp { gain },
         Command::Bypass { mode } => Request::Bypass { on: mode.map(|m| matches!(m, Switch::On)) },
         Command::AutoGain => Request::AutoGain,
+        Command::Copy { from } => Request::CopyChannel { from },
         Command::Reset => Request::Reset,
         Command::Preset(preset) => match preset {
             PresetCommand::List => Request::GetState,
@@ -178,9 +189,20 @@ fn print_status(response: &Response) {
     if let Some(m) = &response.meters {
         println!("Pegel L {:.1} / R {:.1} dBFS   Clips {}", m.peak_db[0], m.peak_db[1], m.clips);
     }
+    if state.linked() {
+        print_bands("Links + Rechts", state.bands(Channel::Left));
+    } else {
+        for ch in Channel::ALL {
+            print_bands(ch.label(), state.bands(ch));
+        }
+    }
+}
+
+fn print_bands(title: &str, bands: &state::Bands) {
     println!();
+    println!("{title}");
     println!(" #  Typ          Frequenz      Gain      Q  an");
-    for (i, b) in state.bands.iter().enumerate() {
+    for (i, b) in bands.iter().enumerate() {
         println!(
             "{i:>2}  {:<11} {:>8.0} Hz  {:>+6.1} dB  {:>5.2}  {}",
             b.kind.label(),

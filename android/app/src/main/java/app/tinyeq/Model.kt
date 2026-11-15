@@ -42,12 +42,47 @@ data class Band(
     )
 }
 
+/** Ein Ausgangskanal, im Protokoll `"left"` / `"right"`. */
+@Serializable
+enum class Channel(val index: Int, val label: String) {
+    @SerialName("left") LEFT(0, "L"),
+    @SerialName("right") RIGHT(1, "R");
+
+    val other: Channel get() = if (this == LEFT) RIGHT else LEFT
+}
+
+/** Was die App gerade bearbeitet: beide Kanäle gemeinsam oder einen einzeln. */
+enum class ChannelMode(val label: String, val channel: Channel?) {
+    BOTH("L + R", null),
+    LEFT("Links", Channel.LEFT),
+    RIGHT("Rechts", Channel.RIGHT);
+
+    /** Kanal, dessen Bänder angezeigt werden (bei L + R der linke). */
+    val shown: Channel get() = channel ?: Channel.LEFT
+}
+
 @Serializable
 data class EqState(
-    val bands: List<Band>,
+    /** `channels[0]` links, `channels[1]` rechts, je 10 Bänder. */
+    val channels: List<List<Band>>,
     val preamp: Float,
     val bypass: Boolean,
-)
+) {
+    fun bands(channel: Channel): List<Band> = channels[channel.index]
+
+    val linked: Boolean get() = channels.all { it == channels[0] }
+
+    /** Ersetzt Band [index] in den Kanälen, die [mode] betrifft. */
+    fun withBand(mode: ChannelMode, index: Int, band: Band): EqState = copy(
+        channels = channels.mapIndexed { ch, bands ->
+            if (mode.channel == null || mode.channel.index == ch) {
+                bands.toMutableList().also { it[index] = band }
+            } else {
+                bands
+            }
+        },
+    )
+}
 
 @Serializable
 sealed class ServerEvent {
@@ -82,9 +117,11 @@ val protocolJson = Json {
 }
 
 object Requests {
-    fun setBand(id: Int, band: Band): JsonObject = buildJsonObject {
+    /** Ohne [channel] setzt der Daemon das Band auf beiden Kanälen. */
+    fun setBand(id: Int, band: Band, channel: Channel? = null): JsonObject = buildJsonObject {
         put("cmd", "set_band")
         put("id", id)
+        if (channel != null) put("channel", protocolJson.encodeToJsonElement(Channel.serializer(), channel))
         put("type", protocolJson.encodeToJsonElement(BandType.serializer(), band.type))
         put("freq", band.freq)
         put("gain", band.gain)
@@ -105,6 +142,11 @@ object Requests {
     fun preset(cmd: String, name: String): JsonObject = buildJsonObject {
         put("cmd", cmd)
         put("name", name)
+    }
+
+    fun copyChannel(from: Channel): JsonObject = buildJsonObject {
+        put("cmd", "copy_channel")
+        put("from", protocolJson.encodeToJsonElement(Channel.serializer(), from))
     }
 
     fun simple(cmd: String): JsonObject = buildJsonObject { put("cmd", cmd) }

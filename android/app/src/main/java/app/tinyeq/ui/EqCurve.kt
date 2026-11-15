@@ -27,7 +27,6 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.tinyeq.Band
-import app.tinyeq.EqState
 import app.tinyeq.GAIN_RANGE
 import app.tinyeq.MAX_FREQ
 import app.tinyeq.MIN_FREQ
@@ -56,10 +55,15 @@ private class Geo(val width: Float, val height: Float) {
 /**
  * Frequenzkurve mit ziehbaren Bändern. Ein Finger zieht ein Band (Frequenz und Gain),
  * zwei Finger spreizen oder stauchen das ausgewählte Band (Q).
+ *
+ * [bands] sind die Bänder des bearbeiteten Kanals. Ist [otherBands] gesetzt, wird die
+ * Kurve des anderen Kanals dünn dahinter gezeichnet.
  */
 @Composable
 fun EqCurve(
-    state: EqState,
+    bands: List<Band>,
+    bypass: Boolean,
+    otherBands: List<Band>?,
     selected: Int,
     onSelect: (Int) -> Unit,
     onDragStart: (Int) -> Unit,
@@ -69,7 +73,7 @@ fun EqCurve(
     modifier: Modifier = Modifier,
 ) {
     val textMeasurer = rememberTextMeasurer()
-    val current by rememberUpdatedState(state)
+    val current by rememberUpdatedState(bands)
     val currentSelected by rememberUpdatedState(selected)
     val select by rememberUpdatedState(onSelect)
     val dragStart by rememberUpdatedState(onDragStart)
@@ -77,9 +81,10 @@ fun EqCurve(
     val pinch by rememberUpdatedState(onQ)
     val dragEnd by rememberUpdatedState(onDragEnd)
 
-    val coeffs = remember(state.bands) { state.bands.activeCoeffs() }
-    val selectedCoeffs = remember(state.bands, selected) {
-        state.bands.getOrNull(selected)?.takeIf { it.enabled }?.coeffs()
+    val coeffs = remember(bands) { bands.activeCoeffs() }
+    val otherCoeffs = remember(otherBands) { otherBands?.activeCoeffs() }
+    val selectedCoeffs = remember(bands, selected) {
+        bands.getOrNull(selected)?.takeIf { it.enabled }?.coeffs()
     }
 
     Canvas(
@@ -91,7 +96,7 @@ fun EqCurve(
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     val geo = Geo(size.width.toFloat(), size.height.toFloat())
-                    val bands = current.bands
+                    val bands = current
                     val hit = bands.indices
                         .minByOrNull { (geo.handle(bands[it]) - down.position).getDistance() }
                         ?.takeIf { (geo.handle(bands[it]) - down.position).getDistance() < touchRadius }
@@ -111,7 +116,7 @@ fun EqCurve(
                             val distance = (pressed[0].position - pressed[1].position).getDistance()
                             val start = pinchStart ?: distance.also {
                                 pinchStart = it
-                                qStart = current.bands[index].q
+                                qStart = current[index].q
                             }
                             // Finger auseinander = breiteres Band = kleineres Q.
                             if (distance > 0f) pinch(index, qStart * start / distance)
@@ -128,8 +133,13 @@ fun EqCurve(
         val geo = Geo(size.width, size.height)
         drawGrid(geo, textMeasurer)
 
-        val curveColor = if (state.bypass) BypassCurveColor else CurveColor
+        val curveColor = if (bypass) BypassCurveColor else CurveColor
         val zeroY = geo.y(0f)
+
+        otherCoeffs?.let { other ->
+            val path = curvePath(geo) { other.responseDb(it) }
+            drawPath(path, curveColor.copy(alpha = 0.35f), style = Stroke(1.5.dp.toPx()))
+        }
 
         selectedCoeffs?.let { c ->
             val path = curvePath(geo) { c.magnitudeDb(it) }
@@ -150,7 +160,7 @@ fun EqCurve(
             style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
         )
 
-        state.bands.forEachIndexed { i, band ->
+        bands.forEachIndexed { i, band ->
             drawHandle(geo.handle(band), i, band.enabled, i == selected, textMeasurer)
         }
     }

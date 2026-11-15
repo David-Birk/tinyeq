@@ -98,3 +98,6 @@ fun suggestedPreamp(bands: List<Band>): Float {
     val peak = (grid + centers).maxOf { coeffs.responseDb(it) }
     return min(-peak, 0.0).toFloat()
 }
+
+/** Auto-Gain für beide Kanäle: der Kanal mit dem höchsten Boost entscheidet, wie im Daemon. */
+fun EqState.suggestedPreamp(): Float = channels.minOf { suggestedPreamp(it) }
