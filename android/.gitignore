@@ -4,3 +4,7 @@
 build/
 local.properties
 *.iml
+# Release-Signatur: Schlüssel und Passwörter nie einchecken
+keystore.properties
+*.jks
+*.keystore
