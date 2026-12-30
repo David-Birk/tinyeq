@@ -44,6 +44,9 @@ sudo cp avahi/tinyeq.service /etc/avahi/services/
 # 5. Firewall, falls aktiv
 sudo ufw allow 7070/tcp                                                      # Ubuntu, Mint
 sudo firewall-cmd --permanent --add-port=7070/tcp && sudo firewall-cmd --reload   # Fedora, openSUSE
+
+# 6. PIN festlegen, die App fragt einmal danach
+tinyeq pin
 ```
 
 Dauerhaft als User-Service:
@@ -64,5 +67,7 @@ journalctl --user -u tinyeq -f
 | Kein Ton durch den EQ | `wpctl status`: Ist „TinyEQ“ das Standardgerät (`*`)? Läuft der Dienst (`systemctl --user status tinyeq`)? |
 | Ton auf dem falschen Gerät | `--target` in `~/.config/systemd/user/tinyeq.service` setzen, dann `systemctl --user daemon-reload` und `restart tinyeq` |
 | App findet den Rechner nicht | Avahi und Firewall wie oben prüfen, oder Hostname bzw. IP von Hand eintragen (Tippen auf den Titel) |
+| App meldet „nicht erkannt“ | Unter der Adresse antwortet ein anderer Rechner, oder `~/.config/tinyeq/tls-*.der` ist neu. Nur im zweiten Fall „Neu koppeln“ |
+| PIN vergessen | Mit `tinyeq pin` eine neue setzen; alle Handys koppeln sich dann neu |
 | „Port 7070 ist belegt“ | TinyEQ läuft schon, zum Beispiel noch in einem Terminal |
 | Preamp steigt von selbst | Das ist Auto-Lauter: `tinyeq auto-raise off` oder in der App oben im Menü „⋯“ |

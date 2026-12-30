@@ -1,5 +1,5 @@
 #!/bin/sh
-# Erste Installation des TinyEQ-Daemons (x86_64, z. B. Arch oder Debian 13). Danach aktualisiert die App.
+# Erste Installation des TinyEQ-Daemons (x86_64, glibc ab 2.39). Danach aktualisiert die App.
 #   curl -fsSL @URL@/install.sh | sh
 #   Mit festem Ausgabegerät: … | sh -s -- --target alsa_output.…
 set -eu
@@ -23,7 +23,11 @@ trap 'rm -f "$exe.new"' EXIT
 curl -fsSL "$url/$file" -o "$exe.new"
 echo "$sum  $exe.new" | sha256sum -c - >/dev/null
 chmod 755 "$exe.new"
-"$exe.new" --version || { echo "Läuft hier nicht. Ist PipeWire installiert?"; exit 1; }
+"$exe.new" --version || {
+    echo "Läuft hier nicht: PipeWire fehlt oder das System ist zu alt (glibc ab 2.39 nötig)."
+    echo "Selbst bauen: https://github.com/David-Birk/tinyeq/blob/main/docs/einrichtung.md"
+    exit 1
+}
 [ ! -e "$exe" ] || cp "$exe" "$exe.bak"
 mv "$exe.new" "$exe"
 
@@ -47,6 +51,13 @@ systemctl --user daemon-reload
 systemctl --user enable tinyeq
 systemctl --user restart tinyeq
 echo "TinyEQ läuft auf Port 7070."
+# stdin ist bei „curl | sh“ dieses Skript, deshalb direkt vom Terminal lesen.
+if [ ! -e "${XDG_CONFIG_HOME:-$HOME/.config}/tinyeq/auth.json" ]; then
+    echo "Die PIN schützt vor fremden Zugriffen, die App fragt einmal danach."
+    if ! (: </dev/tty) 2>/dev/null || ! "$exe" pin </dev/tty; then
+        echo "Noch keine PIN: Jeder im Netz kann den EQ verstellen. Nachholen mit: $exe pin"
+    fi
+fi
 if [ -e /etc/avahi/services/tinyeq.service ]; then
     echo "In der App erscheint dieser Rechner von selbst."
 else

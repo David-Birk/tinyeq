@@ -19,6 +19,7 @@
 | `src/protocol.rs` | Anfragen, Antworten, Events und ihre Anwendung auf den Zustand |
 | `src/shared.rs` | Zustand zwischen Steuer- und Audio-Thread (ohne Blockieren im Audio-Thread) |
 | `src/control.rs` | Unix-Socket für die CLI, gemeinsame Ausführung der Anfragen |
+| `src/auth.rs` | PIN, Koppeln (SRP), Geräteschlüssel, TLS-Zertifikat |
 | `src/net.rs` | WebSocket-Server, Pegel-Push, Speichern |
 | `src/update.rs` | Signierte Selbst-Updates mit Rückkehr zur alten Version |
 | `src/audio.rs` | PipeWire: Sink-Stream → EQ → Wiedergabe-Stream |
@@ -28,8 +29,8 @@ Bedarf. Zwischen Ein- und Ausgang liegt etwa ein Quantum zusätzliche Latenz.
 Der Wiedergabe-Stream ist nicht passiv, das Gerät bleibt also offen, solange der
 Daemon läuft. Das vermeidet Knackser beim Aufwachen der USB-Karte.
 
-Sicherheit: Der WebSocket ist ohne Passwort im ganzen LAN erreichbar.
-Ein Pairing-Token ist für später vorgesehen (siehe [Plan](../PLAN.md)).
+Sicherheit: Der WebSocket ist verschlüsselt und per PIN geschützt, siehe [Protokoll](protokoll.md#verschlüsselung-und-pin).
+Ohne gesetzte PIN kann jeder im LAN den EQ steuern.
 
 ## Neue Version veröffentlichen
 

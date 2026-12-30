@@ -38,7 +38,7 @@ private const val KEY_CURRENT = "current"
  */
 class EqViewModel(app: Application) : AndroidViewModel(app) {
 
-    private val client = EqClient(viewModelScope)
+    private val client = EqClient(viewModelScope, ::onPaired)
     private val prefs = app.getSharedPreferences("tinyeq", Context.MODE_PRIVATE)
 
     val connection: StateFlow<Connection> = client.connection
@@ -137,9 +137,35 @@ class EqViewModel(app: Application) : AndroidViewModel(app) {
         // Nichts vom vorigen Rechner darf angezeigt oder an den neuen geschickt werden.
         forgetState()
         _hosts.update { it.merge(host) }
-        _currentHost.value = host
+        // Mit dem Schlüssel aus der Liste: Gefundene und eingetippte Rechner bringen keinen mit.
+        val known = _hosts.value.first { it.sameAs(host) }
+        _currentHost.value = known
         saveHosts()
-        client.connect(host.host, host.port)
+        client.connect(known.host, known.port, known.key?.let(KeyVault::open))
+    }
+
+    fun pair(pin: String) = client.pair(pin)
+
+    /** Vergisst die Kopplung mit dem aktuellen Rechner; er fragt dann wieder nach der PIN. */
+    fun pairAgain() {
+        val host = _currentHost.value ?: return
+        _hosts.update { hosts -> hosts.map { if (it.sameAs(host)) it.copy(key = null) else it } }
+        connect(host.copy(key = null))
+    }
+
+    /** Kommt vom Netzwerk-Thread. */
+    private fun onPaired(key: HostKey) {
+        val target = _currentHost.value ?: return
+        viewModelScope.launch {
+            val sealed = runCatching { withContext(Dispatchers.Default) { KeyVault.seal(key) } }.getOrNull()
+            if (sealed == null) {
+                _messages.emit("Kopplung lässt sich nicht speichern, die PIN wird wieder abgefragt")
+                return@launch
+            }
+            _hosts.update { hosts -> hosts.map { if (it.sameAs(target)) it.copy(key = sealed) else it } }
+            _currentHost.update { if (it?.sameAs(target) == true) it.copy(key = sealed) else it }
+            saveHosts()
+        }
     }
 
     fun removeHost(host: TinyHost) {
@@ -161,7 +187,7 @@ class EqViewModel(app: Application) : AndroidViewModel(app) {
                 connection.value !is Connection.Connected -> connect(host)
             else -> {
                 _hosts.update { it.merge(host) }
-                if (current.sameAs(host)) _currentHost.value = host
+                if (current.sameAs(host)) _currentHost.value = _hosts.value.first { it.sameAs(host) }
                 saveHosts()
             }
         }
@@ -418,6 +444,7 @@ class EqViewModel(app: Application) : AndroidViewModel(app) {
                 _backupReady.tryEmit(Unit)
             }
             is ServerEvent.Daemon -> _daemon.value = event
+            is ServerEvent.PinRequired, is ServerEvent.Paired -> {} // erledigt EqClient
             is ServerEvent.Error -> _messages.tryEmit(event.error)
         }
     }

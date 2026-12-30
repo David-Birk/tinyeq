@@ -68,6 +68,9 @@ pub fn execute(shared: &Arc<Shared>, request: &Request, client: u64) -> Response
     if *request == Request::Update {
         update::start(shared.clone());
     }
+    if *request == Request::PinChanged {
+        shared.pin_changed.send_replace(());
+    }
     let mut state = shared.state.lock().unwrap();
     let mut result = Err(String::new());
     shared.presets.send_if_modified(|presets| {

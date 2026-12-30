@@ -40,12 +40,27 @@ WebSocket, Server → App:
 | `meters` (`peak_db`, `clips`) | 20-mal pro Sekunde |
 | `error` (`error`) | bei ungültigen Anfragen |
 
-Zum Testen ohne App:
+Zum Testen ohne App: `tinyeq raw '{"cmd":"set_band","id":3,"gain":-3.5}'`
 
-```bash
-websocat ws://rechner.local:7070/ws
-{"cmd":"set_band","id":3,"gain":-3.5}
-```
+## Verschlüsselung und PIN
+
+Der WebSocket liegt unter `wss://<rechner>:7070/ws`. Das Zertifikat ist selbst signiert und entsteht beim ersten
+Start; es zählt nur sein Fingerabdruck (SHA-256 über das DER). Ohne gesetzte PIN nimmt derselbe Port auch
+Klartext an, damit Apps bis 0.3.0 weiter funktionieren. Mit PIN antwortet er darauf mit `426`.
+
+Ein gekoppeltes Gerät schickt beim Verbinden `Authorization: Bearer <key>`. Sonst kommt statt aller Events:
+
+1. Server: `{"event":"pin_required","salt":…,"public":…}`, nach einem Fehlversuch zusätzlich `error`
+2. App: `{"cmd":"pair","public":…,"proof":…,"name":"Pixel 9"}`
+3. Server: `{"event":"paired","key":…,"proof":…}`, danach die normalen Events, oder wieder `pin_required`
+
+Alle Werte sind Hex. Gerechnet wird SRP-6a mit der 2048-Bit-Gruppe aus RFC 5054, SHA-256, Benutzer `tinyeq`
+und der PIN als Passwort; `u = H(A | B)` ohne Auffüllen. `proof` ist HMAC-SHA256 mit dem gemeinsamen Geheimnis über
+`app` bzw. `daemon` und den Fingerabdruck des Zertifikats. Die App muss den `proof` des Servers prüfen, bevor sie
+`key` speichert. Nach fünf falschen PINs in Folge ist nur noch ein Versuch pro Minute möglich.
+Testwerte: `android/app/src/test/resources/pairing.txt`.
+
+In `~/.config/tinyeq/auth.json` stehen nur der SRP-Verifier und Hashes der Geräteschlüssel.
 
 Der Zustand wird 500 ms nach der letzten Änderung in `~/.config/tinyeq/state.json`
 gespeichert und beim Start geladen, die Presets sofort in `~/.config/tinyeq/presets.json`. Unlesbare Dateien werden als

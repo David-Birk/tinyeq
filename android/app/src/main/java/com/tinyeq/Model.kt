@@ -120,9 +120,20 @@ sealed class ServerEvent {
     @SerialName("daemon")
     data class Daemon(
         val version: String,
+        /** Ist eine PIN gesetzt? Null bei 0.3.0, das noch keine kennt. */
+        val pin: Boolean? = null,
         val update: UpdatePhase,
         val error: String? = null,
     ) : ServerEvent()
+
+    /** Statt aller anderen Events, bis dieses Gerät gekoppelt ist. */
+    @Serializable
+    @SerialName("pin_required")
+    data class PinRequired(val salt: String, val public: String, val error: String? = null) : ServerEvent()
+
+    @Serializable
+    @SerialName("paired")
+    data class Paired(val key: String, val proof: String) : ServerEvent()
 
     @Serializable
     @SerialName("error")
@@ -149,6 +160,13 @@ fun parseBackup(text: String): JsonObject? {
 }
 
 object Requests {
+    fun pair(proof: PairingProof, name: String): JsonObject = buildJsonObject {
+        put("cmd", "pair")
+        put("public", proof.public)
+        put("proof", proof.proof)
+        put("name", name)
+    }
+
     /** Ohne [channel] setzt der Daemon das Band auf beiden Kanälen. */
     fun setBand(id: Int, band: Band, channel: Channel? = null): JsonObject = buildJsonObject {
         put("cmd", "set_band")

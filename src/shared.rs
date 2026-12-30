@@ -66,6 +66,8 @@ pub struct Shared {
     pub presets: watch::Sender<Presets>,
     /// Stand eines laufenden Updates.
     pub update: watch::Sender<UpdateStatus>,
+    /// Meldet eine neue PIN an alle verbundenen Apps.
+    pub pin_changed: watch::Sender<()>,
     /// Ausgang ausblenden, bevor ein Update neu startet.
     pub muted: AtomicBool,
     /// Betrag des Spitzenwerts als f32-Bits; bei nicht-negativen Floats ist die Bitfolge monoton.
@@ -83,6 +85,7 @@ impl Shared {
             changes: watch::channel(Change { state, origin: 0 }).0,
             presets: watch::channel(presets).0,
             update: watch::channel(UpdateStatus { phase: UpdatePhase::Idle, error: None }).0,
+            pin_changed: watch::channel(()).0,
             muted: AtomicBool::new(false),
             peak: std::array::from_fn(|_| AtomicU32::new(0)),
             clips: AtomicU64::new(0),

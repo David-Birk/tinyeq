@@ -8,7 +8,7 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
 
-    <!-- ws:// im LAN ist unverschlüsselt -->
+    <!-- Klartext nur noch für Rechner mit TinyEQ bis 0.3.0, siehe EqClient -->
     <application
         android:label="TinyEQ"
         android:icon="@mipmap/ic_launcher"

@@ -25,6 +25,17 @@ class HostsTest {
     }
 
     @Test
+    fun keepsPairingWhenFoundAgain() {
+        val paired = tiny.copy(key = "geheim")
+        val moved = tiny.copy(host = "192.168.1.200")
+        assertEquals(listOf(moved.copy(key = "geheim")), listOf(paired).merge(moved))
+        // Die alte Adresse gehört jetzt dem Laptop: Es zählt der Schlüssel zum Namen.
+        val other = laptop.copy(host = tiny.host, key = "anderer")
+        assertEquals("geheim", listOf(other, paired).merge(tiny).single().key)
+        assertEquals("neu", listOf(paired).merge(tiny.copy(key = "neu")).single().key)
+    }
+
+    @Test
     fun acceptsOnlyPresetBackups() {
         assertNotNull(parseBackup("""{"Abend":{"channels":[[],[]],"preamp":-3}}"""))
         assertNotNull(parseBackup("""{"Alt":{"bands":[]}}"""))

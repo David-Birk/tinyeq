@@ -85,6 +85,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import com.tinyeq.AppUpdate
 import com.tinyeq.Band
 import com.tinyeq.BandType
@@ -136,6 +138,8 @@ fun EqScreen(vm: EqViewModel) {
         daemon.let { it == null || isNewer(latest, it.version) }
     var showConnect by remember { mutableStateOf(false) }
     var showPresets by remember { mutableStateOf(false) }
+    var pinDismissed by remember(currentHost?.name) { mutableStateOf(false) }
+    val needsPin = connection as? Connection.NeedsPin
     // Das zuletzt eingestellte Preset; weicht der Zustand davon ab, lässt es sich direkt aktualisieren.
     var lastPreset by rememberSaveable(currentHost?.name) { mutableStateOf<String?>(null) }
     LaunchedEffect(activePreset) { activePreset?.let { lastPreset = it } }
@@ -192,8 +196,8 @@ fun EqScreen(vm: EqViewModel) {
                 }
 
                 val s = state
-                if (s == null) {
-                    Waiting(connection, curveSize) { showConnect = true }
+                if (s == null || connection is Connection.NeedsPin || connection is Connection.Untrusted) {
+                    Waiting(connection, curveSize, onPin = { pinDismissed = false }, onPairAgain = vm::pairAgain) { showConnect = true }
                 } else {
                     val bands = s.bands(mode.shown)
                     val index = selected.coerceIn(0, bands.lastIndex)
@@ -257,6 +261,7 @@ fun EqScreen(vm: EqViewModel) {
     if (showConnect) {
         HostsDialog(
             hosts = hosts,
+            unprotected = connection is Connection.Connected && state != null && daemon?.pin != true,
             onConnect = {
                 vm.connect(it)
                 showConnect = false
@@ -264,6 +269,10 @@ fun EqScreen(vm: EqViewModel) {
             onRemove = vm::removeHost,
             onDismiss = { showConnect = false },
         )
+    }
+
+    if (needsPin != null && !pinDismissed) {
+        PinDialog(currentHost?.name ?: needsPin.target, needsPin.error, vm::pair) { pinDismissed = true }
     }
 
     if (showUpdate && latest != null) {
@@ -320,6 +329,8 @@ private fun TopBar(
     val (label, color) = when (connection) {
         is Connection.Connected -> (current?.name ?: connection.target) to Color(0xFF30D158)
         is Connection.Connecting -> "Verbinde mit ${current?.name ?: connection.target} …" to Color(0xFFFFD426)
+        is Connection.NeedsPin -> "${current?.name ?: connection.target}: PIN nötig" to Color(0xFFFFD426)
+        is Connection.Untrusted -> "${current?.name ?: connection.target}: nicht erkannt" to ClipColor
         Connection.Disconnected -> "Nicht verbunden" to Muted
     }
     Row(
@@ -672,6 +683,33 @@ private fun PresetSheet(
     }
 }
 
+/** Einmalig je Rechner; danach meldet sich die App mit ihrem eigenen Schlüssel an. */
+@Composable
+private fun PinDialog(host: String, error: String?, onPair: (String) -> Unit, onDismiss: () -> Unit) {
+    var pin by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("PIN für $host") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Nur einmal nötig. Gesetzt wird sie am Rechner mit „tinyeq pin“.", color = Muted)
+                OutlinedTextField(
+                    value = pin,
+                    onValueChange = { text -> pin = text.filter { it in '0'..'9' }.take(12) },
+                    label = { Text("PIN") },
+                    singleLine = true,
+                    isError = error != null,
+                    supportingText = error?.let { { Text(it) } },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                )
+            }
+        },
+        confirmButton = { TextButton(enabled = pin.length >= 6, onClick = { onPair(pin) }) { Text("Koppeln") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Später") } },
+    )
+}
+
 /** Zeigt vor dem Einspielen, welche Presets dabei ersetzt werden. */
 @Composable
 private fun ImportDialog(names: Set<String>, existing: List<String>, onFinish: (Boolean) -> Unit) {
@@ -729,20 +767,37 @@ private fun PresetRow(
 }
 
 @Composable
-private fun Waiting(connection: Connection, modifier: Modifier, onConnect: () -> Unit) {
+private fun Waiting(
+    connection: Connection,
+    modifier: Modifier,
+    onPin: () -> Unit,
+    onPairAgain: () -> Unit,
+    onConnect: () -> Unit,
+) {
     Column(
         modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        if (connection !is Connection.Disconnected) CircularProgressIndicator()
+        if (connection is Connection.Connecting || connection is Connection.Connected) CircularProgressIndicator()
         Spacer(Modifier.height(16.dp))
         Text(
-            if (connection is Connection.Disconnected) "Suche TinyEQ im WLAN …" else "Verbinde mit dem Rechner …",
+            when (connection) {
+                Connection.Disconnected -> "Suche TinyEQ im WLAN …"
+                is Connection.NeedsPin -> "Dieser Rechner ist mit einer PIN geschützt."
+                is Connection.Untrusted ->
+                    "Hier antwortet nicht der Rechner, mit dem du gekoppelt bist. Kopple nur neu, wenn du TinyEQ dort neu eingerichtet hast."
+                else -> "Verbinde mit dem Rechner …"
+            },
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(16.dp))
-        GlassButton("Verbinden …", onConnect, active = true)
+        when (connection) {
+            is Connection.NeedsPin -> GlassButton("PIN eingeben", onPin, active = true)
+            is Connection.Untrusted -> GlassButton("Neu koppeln", onPairAgain, active = true)
+            else -> GlassButton("Verbinden …", onConnect, active = true)
+        }
     }
 }
 
@@ -1001,6 +1056,7 @@ private fun OutputPanel(
 @Composable
 private fun HostsDialog(
     hosts: List<TinyHost>,
+    unprotected: Boolean,
     onConnect: (TinyHost) -> Unit,
     onRemove: (TinyHost) -> Unit,
     onDismiss: () -> Unit,
@@ -1023,6 +1079,14 @@ private fun HostsDialog(
                         }
                         TextButton(onClick = { onRemove(host) }) { Text("Entfernen", color = Muted) }
                     }
+                }
+                if (unprotected) {
+                    Text(
+                        "Der verbundene Rechner hat keine PIN, jeder im WLAN kann ihn steuern. Setzen: dort „tinyeq pin“ ausführen.",
+                        Modifier.padding(vertical = 8.dp),
+                        color = Color(0xFFFFD426),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                 }
                 Text(
                     "Rechner im selben WLAN erscheinen von selbst.",

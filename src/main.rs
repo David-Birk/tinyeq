@@ -8,6 +8,8 @@ mod state;
 #[cfg(target_os = "linux")]
 mod audio;
 #[cfg(target_os = "linux")]
+mod auth;
+#[cfg(target_os = "linux")]
 mod control;
 #[cfg(target_os = "linux")]
 mod net;
@@ -97,6 +99,8 @@ enum Command {
     Preset(PresetCommand),
     /// Aktualisiert den laufenden Daemon auf die neueste Version (Ton setzt kurz aus)
     Update,
+    /// Setzt die PIN für die App (liest 6 bis 12 Ziffern von der Eingabe); alle Geräte koppeln sich neu
+    Pin,
     /// Schickt eine JSON-Anfrage direkt, z. B. '{"cmd":"get_state"}'
     Raw { json: String },
 }
@@ -130,9 +134,13 @@ fn run(_: Command) -> anyhow::Result<()> {
 
 #[cfg(target_os = "linux")]
 fn run(command: Command) -> anyhow::Result<()> {
+    if matches!(command, Command::Pin) {
+        return set_pin();
+    }
     let list_presets = matches!(command, Command::Preset(PresetCommand::List));
     let request = match command {
         Command::Daemon { target, port } => return update::supervise(|| daemon(target, port)),
+        Command::Pin => unreachable!("oben behandelt"),
         Command::Status => Request::GetState,
         Command::Band { id, channel, kind, freq, gain, q, on, off } => Request::SetBand {
             id,
@@ -174,6 +182,21 @@ fn run(command: Command) -> anyhow::Result<()> {
 }
 
 #[cfg(target_os = "linux")]
+fn set_pin() -> anyhow::Result<()> {
+    use std::io::Write;
+
+    print!("Neue PIN (6 bis 12 Ziffern): ");
+    std::io::stdout().flush()?;
+    let mut pin = String::new();
+    std::io::stdin().read_line(&mut pin)?;
+    auth::set_pin(&state::auth_path(), pin.trim())?;
+    // Läuft kein Daemon, liest er die PIN beim nächsten Start.
+    let _ = control::send(&Request::PinChanged);
+    println!("PIN gesetzt. Jedes Gerät fragt beim nächsten Verbinden einmal danach.");
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
 fn daemon(target: Option<String>, port: u16) -> anyhow::Result<()> {
     use std::sync::Arc;
 
@@ -184,9 +207,9 @@ fn daemon(target: Option<String>, port: u16) -> anyhow::Result<()> {
         state::load_presets(&presets_path),
     ));
     control::spawn_server(shared.clone())?;
-    net::spawn(shared.clone(), port, path, presets_path)?;
+    net::spawn(shared.clone(), port, path, presets_path, state::auth_path())?;
     eprintln!(
-        "TinyEQ läuft: CLI über {}, App über ws://<host>:{port}/ws",
+        "TinyEQ läuft: CLI über {}, App über Port {port}",
         control::socket_path().display()
     );
     audio::run(shared, target.as_deref())

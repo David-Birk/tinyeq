@@ -74,6 +74,8 @@ pub enum Request {
     },
     /// Daemon auf die neueste Version bringen; der Verlauf kommt als `daemon`-Event.
     Update,
+    /// `tinyeq pin` hat die PIN geändert: nicht mehr gekoppelte Geräte trennen.
+    PinChanged,
 }
 
 impl Request {
@@ -96,9 +98,21 @@ pub enum Event {
     PresetBackup { presets: Presets },
     Meters { peak_db: [f32; CHANNELS], clips: u64 },
     Error { error: String },
+    /// Statt aller anderen Events, bis das Gerät gekoppelt ist. `public`: SRP-Wert B des Daemons;
+    /// `error`: warum der letzte Versuch scheiterte.
+    PinRequired {
+        salt: String,
+        public: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
+    /// `key`: Geräteschlüssel für den Header `Authorization: Bearer …`.
+    Paired { key: String, proof: String },
     /// Version des Daemons und Stand eines Updates, beim Verbinden und bei jeder Änderung.
     Daemon {
         version: String,
+        /// Ist eine PIN gesetzt?
+        pin: bool,
         #[serde(flatten)]
         update: UpdateStatus,
     },
@@ -183,8 +197,8 @@ pub fn apply(state: &mut EqState, presets: &mut Presets, request: &Request) -> R
     let before = *state;
     let mut presets_changed = false;
     match request {
-        // Das Update läuft außerhalb des Zustands, siehe `control::execute`.
-        Request::GetState | Request::ExportPresets | Request::Update => {}
+        // Update und PIN laufen außerhalb des Zustands, siehe `control::execute`.
+        Request::GetState | Request::ExportPresets | Request::Update | Request::PinChanged => {}
         &Request::SetBand { id, channel, kind, freq, gain, q, enabled } => {
             finite("freq", freq)?;
             finite("gain", gain)?;
@@ -400,8 +414,8 @@ mod tests {
     #[test]
     fn daemon_event_is_flat() {
         let update = UpdateStatus { phase: UpdatePhase::Failed, error: Some("x".into()) };
-        let json = serde_json::to_string(&Event::Daemon { version: "0.3.0".into(), update }).unwrap();
-        assert_eq!(json, r#"{"event":"daemon","version":"0.3.0","update":"failed","error":"x"}"#);
+        let json = serde_json::to_string(&Event::Daemon { version: "0.3.0".into(), pin: true, update }).unwrap();
+        assert_eq!(json, r#"{"event":"daemon","version":"0.3.0","pin":true,"update":"failed","error":"x"}"#);
     }
 
     #[test]

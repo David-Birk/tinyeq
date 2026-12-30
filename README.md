@@ -48,21 +48,23 @@ The prebuilt program needs glibc 2.39 or later. On Debian 12, [build from source
 Ubuntu 22.04 is not supported because its PipeWire is too old.
 </details>
 
-Then choose **TinyEQ** as the output device in your sound settings.
+The installer asks you to set a PIN. Then choose **TinyEQ** as the output device in your sound settings.
 
 **On your phone** (Android 8 or later): install the APK from the [latest release](https://github.com/David-Birk/tinyeq/releases/latest).
-Open it and pick your PC, or enter its host name if it is not listed. The app is currently in German.
+Open it and pick your PC, or enter its host name if it is not listed. Enter the PIN once. The app is currently in German.
 
 The [install script](release/install.sh) needs no root and keeps your settings when you upgrade.
 
-> [!WARNING]
-> The control port (7070) has no password. Use TinyEQ on a network you trust and never expose the port to the internet.
+> [!NOTE]
+> Connections are encrypted, and only phones paired with your PIN can control the equalizer.
+> Without a PIN, anyone on your network can. Set or change it with `tinyeq pin`. Changing it signs out all phones.
 
 ## What you get
 
 - 14 bands per channel, with left and right linked or separate
 - Peak, shelf, pass and notch filters
 - Clipping protection that turns the preamp down before your speakers suffer
+- Encrypted connection, protected by a PIN you enter once per phone
 - Presets you can export and import
 - One app for several PCs, found automatically if they run Avahi
 - Signed updates for app and PC, with rollback if a new version fails to start

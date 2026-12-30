@@ -355,6 +355,10 @@ pub fn state_path() -> PathBuf {
     config_dir().join("state.json")
 }
 
+pub fn auth_path() -> PathBuf {
+    config_dir().join("auth.json")
+}
+
 pub fn presets_path() -> PathBuf {
     config_dir().join("presets.json")
 }

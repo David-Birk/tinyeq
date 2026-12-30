@@ -18,6 +18,6 @@ class UpdaterTest {
     fun readsDaemonEvent() {
         val json = """{"event":"daemon","version":"0.3.0","update":"failed","error":"x"}"""
         val event = protocolJson.decodeFromString(ServerEvent.serializer(), json)
-        assertEquals(ServerEvent.Daemon("0.3.0", UpdatePhase.FAILED, "x"), event)
+        assertEquals(ServerEvent.Daemon("0.3.0", null, UpdatePhase.FAILED, "x"), event)
     }
 }

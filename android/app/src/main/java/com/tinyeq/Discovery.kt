@@ -10,15 +10,25 @@ import kotlinx.serialization.Serializable
 
 /** Ein Rechner mit TinyEQ. Der Name bleibt, die Adresse kann sich per DHCP ändern. */
 @Serializable
-data class TinyHost(val name: String, val host: String, val port: Int) {
+data class TinyHost(
+    val name: String,
+    val host: String,
+    val port: Int,
+    /** Ergebnis des Koppelns, verschlüsselt mit [KeyVault]. */
+    val key: String? = null,
+) {
     fun sameAs(other: TinyHost) = name == other.name || (host == other.host && port == other.port)
 }
 
-/** Nimmt [found] auf; ein schon bekannter Rechner behält seinen Platz und bekommt Name und Adresse von [found]. */
+/** Nimmt [found] auf; ein schon bekannter Rechner behält Platz und Kopplung und bekommt Name und Adresse von [found]. */
 fun List<TinyHost>.merge(found: TinyHost): List<TinyHost> {
     val index = indexOfFirst { it.sameAs(found) }
     if (index < 0) return this + found
-    return mapIndexedNotNull { i, host -> if (i == index) found else host.takeUnless { it.sameAs(found) } }
+    // Beim Namen gekoppelt geht vor: Die Adresse kann inzwischen ein anderer Rechner haben.
+    val key = found.key ?: (filter { it.name == found.name } + filter { it.sameAs(found) }).firstNotNullOfOrNull { it.key }
+    return mapIndexedNotNull { i, host ->
+        if (i == index) found.copy(key = key) else host.takeUnless { it.sameAs(found) }
+    }
 }
 
 /** Sucht per mDNS nach `_tinyeq._tcp` (angekündigt von Avahi auf dem Rechner). */

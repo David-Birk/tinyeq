@@ -2,7 +2,7 @@
 //!
 //! Der Auslöser (App oder CLI) sagt nur „aktualisieren“. Woher das Update kommt und mit
 //! welchem Schlüssel es signiert sein muss, ist fest eingebaut, denn der WebSocket ist
-//! ohne Passwort im ganzen LAN erreichbar.
+//! ohne PIN im ganzen LAN erreichbar.
 
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::CommandExt;
@@ -17,6 +17,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use ring::{digest, signature};
 use serde::Deserialize;
 
+use crate::auth::hex;
 use crate::protocol::{UpdatePhase, UpdateStatus};
 use crate::shared::Shared;
 use crate::state;
@@ -169,10 +170,6 @@ fn sibling(exe: &Path, extension: &str) -> PathBuf {
     name.push(".");
     name.push(extension);
     name.into()
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Vergleicht `major.minor.patch`; Unlesbares gilt nie als neuer.
