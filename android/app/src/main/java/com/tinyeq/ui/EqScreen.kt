@@ -189,6 +189,18 @@ fun EqScreen(vm: EqViewModel) {
                 )
                 return@BoxWithConstraints
             }
+            if (showMeasure && state != null) {
+                MeasureWizard(
+                    state = measure,
+                    measuring = vm.measuring,
+                    canLevel = daemon?.let { !isNewer(LEVELING_SINCE, it.version) } == true,
+                    applied = beforeMeasured != null,
+                    onApply = vm::applyMeasured,
+                    onUndo = vm::undoMeasured,
+                    onClose = { showMeasure = false },
+                )
+                return@BoxWithConstraints
+            }
             // Auf niedrigen Displays (Querformat, kleine Handys) scrollen statt die Kurve zu quetschen.
             val low = maxHeight < (if (legacy) 800.dp else 700.dp)
             Column(
@@ -208,7 +220,7 @@ fun EqScreen(vm: EqViewModel) {
                     onOverview = vm::disconnect,
                     onBypass = vm::toggleBypass,
                     onAutoRaise = vm::toggleAutoRaise,
-                    onMeasure = if (measure.inputs.isEmpty()) null else ({ showMeasure = true }),
+                    onMeasure = { showMeasure = true },
                     onReset = vm::reset,
                 )
 
@@ -307,20 +319,6 @@ fun EqScreen(vm: EqViewModel) {
         )
     }
 
-    if (showMeasure && state != null) {
-        MeasureSheet(
-            state = measure,
-            measuring = vm.measuring,
-            applied = beforeMeasured != null,
-            onApply = vm::applyMeasured,
-            onUndo = vm::undoMeasured,
-            onDismiss = {
-                vm.measuring.stop()
-                showMeasure = false
-            },
-        )
-    }
-
     if (showPresets) {
         PresetSheet(
             presets = presets,
@@ -359,7 +357,7 @@ private fun TopBar(
     onBypass: () -> Unit,
     onAutoRaise: () -> Unit,
     /** Null, solange am Rechner kein Interface mit Eingang hängt. */
-    onMeasure: (() -> Unit)?,
+    onMeasure: () -> Unit,
     onReset: () -> Unit,
 ) {
     val (label, color) = when (connection) {
@@ -418,13 +416,11 @@ private fun TopBar(
                     close()
                     onLegacy()
                 }
-                if (onMeasure != null) {
-                    ChoiceItem("Einmessen …") {
-                        close()
-                        onMeasure()
-                    }
-                    HorizontalDivider(color = GridColor)
+                ChoiceItem("Einmessen …") {
+                    close()
+                    onMeasure()
                 }
+                HorizontalDivider(color = GridColor)
                 if (state.autoRaise != null) {
                     // Bleibt offen, damit man den neuen Stand sieht.
                     ChoiceItem(
@@ -928,7 +924,7 @@ private fun MeterScale(modifier: Modifier) {
 }
 
 @Composable
-private fun MeterBar(db: Float, modifier: Modifier = Modifier) {
+internal fun MeterBar(db: Float, modifier: Modifier = Modifier) {
     val level by animateFloatAsState(((db - METER_MIN_DB) / -METER_MIN_DB).coerceIn(0f, 1f), tween(80), label = "level")
     val track = Color(0x24FFFFFF)
     Canvas(modifier.height(6.dp)) {

@@ -27,6 +27,10 @@ const MIN_LEVEL: f32 = -60.0;
 /// Musik ausklingen lassen, bevor der Sweep beginnt.
 const SETTLE: Duration = Duration::from_millis(1000);
 const TAIL: Duration = Duration::from_millis(1500);
+/// So lange rauscht es ohne neue Nachricht der App weiter.
+const TONE_TIMEOUT: Duration = Duration::from_secs(6);
+/// Länge der Rauschschleife, 2,7 s.
+const NOISE: usize = 1 << 17;
 /// Was nach dem Direktschall in die Messung eingeht; lang genug für Raummoden.
 const WINDOW_SECS: f64 = 0.5;
 /// Stützstellen der Antwort, logarithmisch von 20 Hz bis 20 kHz.
@@ -36,34 +40,89 @@ const SMOOTH_OCTAVES: f64 = 1.0 / 12.0;
 /// Abstand der Impulsantwort zum Grundrauschen, ab dem die Messung zählt.
 const MIN_SNR_DB: f64 = 35.0;
 
-/// Der laufende Sweep; der Audio-Thread holt sich hier die Samples.
+/// Was der Audio-Thread statt der Musik spielt: der Sweep oder das Rauschen zum Einpegeln.
 pub struct Playing {
     samples: Vec<f32>,
     pos: usize,
-    channel: usize,
-    /// Fällt nach einem Abbruch schnell, aber ohne Knacks auf 0.
-    gain: f32,
-    stop: bool,
+    looped: bool,
+    gain: [f32; CHANNELS],
+    /// Dorthin läuft `gain` in höchstens 20 ms, damit nichts knackt.
+    target: [f32; CHANNELS],
 }
 
 impl Playing {
-    /// Überschreibt einen Puffer mit Stereo-Frames; nach dem Ende bleibt es still.
+    fn sweep(samples: Vec<f32>, channel: Channel) -> Playing {
+        let mut playing = Playing { samples, pos: 0, looped: false, gain: [0.0; CHANNELS], target: [0.0; CHANNELS] };
+        playing.set(channel, 1.0);
+        // Der Sweep blendet selbst ein.
+        playing.gain = playing.target;
+        playing
+    }
+
+    /// Bleibt still bis zum ersten `set`.
+    fn noise() -> Playing {
+        Playing { samples: pink_noise(), pos: 0, looped: true, gain: [0.0; CHANNELS], target: [0.0; CHANNELS] }
+    }
+
+    fn set(&mut self, channel: Channel, gain: f32) {
+        self.target = [0.0; CHANNELS];
+        self.target[channel.index()] = gain;
+    }
+
+    /// Überschreibt einen Puffer mit Stereo-Frames; nach dem Ende des Sweeps bleibt es still.
     pub fn fill(&mut self, out: &mut [u8]) {
         for frame in out.chunks_exact_mut(4 * CHANNELS) {
-            if self.stop {
-                self.gain = (self.gain - 0.001).max(0.0);
-            }
-            let sample = self.samples.get(self.pos).copied().unwrap_or(0.0) * self.gain;
+            let pos = if self.looped { self.pos % self.samples.len() } else { self.pos };
+            let sample = self.samples.get(pos).copied().unwrap_or(0.0);
             self.pos += 1;
-            for (ch, bytes) in frame.chunks_exact_mut(4).enumerate() {
-                bytes.copy_from_slice(&if ch == self.channel { sample } else { 0.0 }.to_le_bytes());
+            for ((bytes, gain), target) in frame.chunks_exact_mut(4).zip(&mut self.gain).zip(self.target) {
+                *gain += (target - *gain).clamp(-0.001, 0.001);
+                bytes.copy_from_slice(&(sample * *gain).to_le_bytes());
             }
         }
     }
 }
 
+/// Rauschen zum Einpegeln. Die App erneuert `until` laufend; reißt die Verbindung ab, wird es still.
+pub struct Tone {
+    channel: Channel,
+    level: f32,
+    until: Instant,
+}
+
 /// Startet eine Messung im Hintergrund; der Verlauf kommt über `shared.measure`.
 pub fn start(shared: &Arc<Shared>, input: &str, channel: Channel, level: f32) -> Result<(), String> {
+    check(shared, input, level)?;
+    let input = input.to_owned();
+    launch(shared, channel, move |shared| {
+        let db = run(shared, &input, channel, level)?;
+        Ok(MeasureStatus { db, ..MeasureStatus::new(MeasurePhase::Done, channel) })
+    })
+}
+
+/// Startet das Rauschen zum Einpegeln oder ändert ein laufendes. Der Mikrofonpegel kommt über
+/// `shared.measure`; ohne neuen Aufruf endet es nach `TONE_TIMEOUT`.
+pub fn tone(shared: &Arc<Shared>, input: &str, channel: Channel, level: f32) -> Result<(), String> {
+    check(shared, input, level)?;
+    let mut tone = shared.tone.lock().unwrap();
+    let next = Tone { channel, level, until: Instant::now() + TONE_TIMEOUT };
+    if tone.is_none() {
+        let input = input.to_owned();
+        launch(shared, channel, move |shared| {
+            let result = play_tone(shared, &input);
+            *shared.tone.lock().unwrap() = None;
+            // Anhalten ist hier kein Fehler.
+            if !shared.measure_stop.load(Ordering::Relaxed) {
+                result?;
+            }
+            Ok(MeasureStatus::new(MeasurePhase::Idle, channel))
+        })?;
+    }
+    *tone = Some(next);
+    Ok(())
+}
+
+fn check(shared: &Shared, input: &str, level: f32) -> Result<(), String> {
     if !level.is_finite() || !(MIN_LEVEL..=MAX_LEVEL).contains(&level) {
         return Err(format!("Pegel nur von {MIN_LEVEL} bis {MAX_LEVEL} dBFS"));
     }
@@ -73,10 +132,19 @@ pub fn start(shared: &Arc<Shared>, input: &str, channel: Channel, level: f32) ->
     if !matches!(shared.update.borrow().phase, UpdatePhase::Idle | UpdatePhase::Failed) {
         return Err("Erst das Update abwarten".into());
     }
+    Ok(())
+}
+
+/// Führt `work` im Hintergrund aus, solange ist die Musik stumm. Es läuft immer nur eines.
+fn launch(
+    shared: &Arc<Shared>,
+    channel: Channel,
+    work: impl FnOnce(&Shared) -> Result<MeasureStatus> + Send + 'static,
+) -> Result<(), String> {
     let started = shared.measure.send_if_modified(|status| {
         let idle = status.phase != MeasurePhase::Running;
         if idle {
-            *status = MeasureStatus { phase: MeasurePhase::Running, channel, db: Vec::new(), error: None };
+            *status = MeasureStatus::new(MeasurePhase::Running, channel);
         }
         idle
     });
@@ -84,33 +152,117 @@ pub fn start(shared: &Arc<Shared>, input: &str, channel: Channel, level: f32) ->
         return Err("Es läuft schon eine Messung".into());
     }
     shared.measure_stop.store(false, Ordering::Relaxed);
-    let (shared, input) = (shared.clone(), input.to_owned());
+    let shared = shared.clone();
     thread::spawn(move || {
         shared.muted.store(true, Ordering::Relaxed);
-        let result = run(&shared, &input, channel, level);
+        let result = work(&shared);
         *shared.sweep.lock().unwrap() = None;
         shared.muted.store(false, Ordering::Relaxed);
-        shared.measure.send_replace(match result {
-            Ok(db) => MeasureStatus { phase: MeasurePhase::Done, channel, db, error: None },
-            Err(e) => MeasureStatus { phase: MeasurePhase::Failed, channel, db: Vec::new(), error: Some(format!("{e:#}")) },
-        });
+        shared.measure.send_replace(result.unwrap_or_else(|e| MeasureStatus {
+            error: Some(format!("{e:#}")),
+            ..MeasureStatus::new(MeasurePhase::Failed, channel)
+        }));
     });
     Ok(())
 }
 
-fn run(shared: &Shared, input: &str, channel: Channel, level: f32) -> Result<Vec<f32>> {
-    let sweep = sweep(level);
-    let recorded = Arc::new(Mutex::new(Vec::with_capacity(12 * SAMPLE_RATE as usize * CHANNELS)));
+/// Nimmt `input` in `recorded` auf, solange `work` läuft.
+fn recording<T>(input: &str, recorded: &Arc<Mutex<Vec<f32>>>, work: impl FnOnce() -> Result<T>) -> Result<T> {
     let quit = Arc::new(AtomicBool::new(false));
     let recorder = {
         let (recorded, quit, input) = (recorded.clone(), quit.clone(), input.to_owned());
         thread::spawn(move || audio::record(&input, recorded, quit))
     };
-    let result = play(shared, &sweep, channel, &recorded);
+    let result = work();
     quit.store(true, Ordering::Relaxed);
-    let recording = recorder.join().unwrap_or_else(|_| bail!("Aufnahme abgestürzt"));
-    let from = result?;
-    recording?;
+    let ended = recorder.join().unwrap_or_else(|_| bail!("Aufnahme abgestürzt"));
+    let value = result?;
+    ended?;
+    Ok(value)
+}
+
+/// Lässt aus, was gerade spielt.
+fn fade_out(shared: &Shared) {
+    if let Some(playing) = shared.sweep.lock().unwrap().as_mut() {
+        playing.target = [0.0; CHANNELS];
+    }
+    thread::sleep(Duration::from_millis(200));
+}
+
+fn play_tone(shared: &Shared, input: &str) -> Result<()> {
+    let recorded = Arc::new(Mutex::new(Vec::new()));
+    let peak = || {
+        let samples = std::mem::take(&mut *recorded.lock().unwrap());
+        (!samples.is_empty()).then(|| peak_db(&samples))
+    };
+    recording(input, &recorded, || {
+        // Erst das Knacken beim Öffnen und die Musik abwarten, dann hören, wie laut der Raum selbst ist.
+        wait(shared, SETTLE)?;
+        peak();
+        wait(shared, SETTLE)?;
+        let Some(noise) = peak() else { bail!("Das Interface liefert keinen Ton") };
+        *shared.sweep.lock().unwrap() = Some(Playing::noise());
+        let result = follow_tone(shared, noise, peak);
+        fade_out(shared);
+        result
+    })
+}
+
+/// Meldet zehnmal pro Sekunde den Mikrofonpegel, bis die App anhält oder verschwindet.
+fn follow_tone(shared: &Shared, noise: f32, peak: impl Fn() -> Option<f32>) -> Result<()> {
+    // Spitze der letzten halben Sekunde, damit die Anzeige ruhig steht.
+    let mut recent = [None; 5];
+    for i in 0.. {
+        let (channel, level) = match &*shared.tone.lock().unwrap() {
+            Some(tone) if tone.until > Instant::now() => (tone.channel, tone.level),
+            _ => break,
+        };
+        if let Some(playing) = shared.sweep.lock().unwrap().as_mut() {
+            playing.set(channel, 10f32.powf(level / 20.0));
+        }
+        if wait(shared, Duration::from_millis(100)).is_err() {
+            break;
+        }
+        recent[i % recent.len()] = peak();
+        let mic = recent.iter().flatten().copied().reduce(f32::max);
+        if mic.is_none() && i >= recent.len() {
+            bail!("Das Interface liefert keinen Ton mehr");
+        }
+        shared.measure.send_replace(MeasureStatus {
+            mic,
+            noise: Some(noise),
+            ..MeasureStatus::new(MeasurePhase::Running, channel)
+        });
+    }
+    Ok(())
+}
+
+fn peak_db(samples: &[f32]) -> f32 {
+    20.0 * samples.iter().fold(1e-6f32, |max, s| max.max(s.abs())).log10()
+}
+
+/// Rosa Rauschen von 20 Hz bis 20 kHz mit Spitze 1; das Ende geht nahtlos in den Anfang über.
+fn pink_noise() -> Vec<f32> {
+    let bin = SAMPLE_RATE / NOISE as f64;
+    let mut random = 1u32;
+    let mut data: Vec<(f64, f64)> = (0..NOISE)
+        .map(|k| {
+            random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let freq = k as f64 * bin;
+            let amplitude = if (FROM..=TO).contains(&freq) { freq.sqrt().recip() } else { 0.0 };
+            let (sin, cos) = (2.0 * PI * random as f64 / u32::MAX as f64).sin_cos();
+            (amplitude * cos, amplitude * sin)
+        })
+        .collect();
+    fft(&mut data);
+    let peak = data.iter().map(|c| c.0.abs()).fold(0.0, f64::max);
+    data.iter().map(|c| (c.0 / peak) as f32).collect()
+}
+
+fn run(shared: &Shared, input: &str, channel: Channel, level: f32) -> Result<Vec<f32>> {
+    let sweep = sweep(level);
+    let recorded = Arc::new(Mutex::new(Vec::with_capacity(12 * SAMPLE_RATE as usize * CHANNELS)));
+    let from = recording(input, &recorded, || play(shared, &sweep, channel, &recorded))?;
 
     let samples = recorded.lock().unwrap();
     let samples = &samples[from * CHANNELS..];
@@ -139,15 +291,11 @@ fn play(shared: &Shared, sweep: &[f32], channel: Channel, recorded: &Mutex<Vec<f
         bail!("Das Interface liefert keinen Ton");
     }
     let from = frames();
-    *shared.sweep.lock().unwrap() =
-        Some(Playing { samples: sweep.to_vec(), pos: 0, channel: channel.index(), gain: 1.0, stop: false });
+    *shared.sweep.lock().unwrap() = Some(Playing::sweep(sweep.to_vec(), channel));
     let started = Instant::now();
     let length = Duration::from_secs_f64(sweep.len() as f64 / SAMPLE_RATE);
     if let Err(e) = wait(shared, length + TAIL) {
-        if let Some(playing) = shared.sweep.lock().unwrap().as_mut() {
-            playing.stop = true;
-        }
-        thread::sleep(Duration::from_millis(200));
+        fade_out(shared);
         return Err(e);
     }
     let played = shared.sweep.lock().unwrap().as_ref().map_or(0, |p| p.pos);
@@ -310,5 +458,27 @@ mod tests {
         let (snr, _) = response(&sweep, &room(&[0.0; SWEEP], &EqState::default(), 0.01));
         assert!(snr < MIN_SNR_DB, "{snr}");
         assert!(sweep.iter().all(|s| s.abs() <= 0.0317));
+    }
+
+    #[test]
+    fn noise_is_loud_as_asked_and_moves_between_channels_without_clicks() {
+        let mut playing = Playing::noise();
+        let play = |playing: &mut Playing| {
+            let mut out = vec![0u8; 2 * NOISE * 4 * CHANNELS];
+            playing.fill(&mut out);
+            let samples: Vec<f32> = out.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+            [0, 1].map(|ch| samples.iter().skip(ch).step_by(CHANNELS).copied().collect::<Vec<_>>())
+        };
+        assert!(play(&mut playing).iter().flatten().all(|&s| s == 0.0), "ohne Pegel bleibt es still");
+        playing.set(Channel::Left, 0.1);
+        let [left, right] = play(&mut playing);
+        assert!((peak_db(&left) + 20.0).abs() < 0.1, "{}", peak_db(&left));
+        assert!(right.iter().all(|&s| s == 0.0));
+        playing.set(Channel::Right, 0.1);
+        let [left, right] = play(&mut playing);
+        assert!(left[2000..].iter().all(|&s| s == 0.0));
+        // Der Wechsel verteilt sich auf mindestens 100 Samples.
+        assert!(left[0].abs() > 0.0 || left[..100].iter().any(|&s| s != 0.0));
+        assert!((peak_db(&right) + 20.0).abs() < 0.1);
     }
 }

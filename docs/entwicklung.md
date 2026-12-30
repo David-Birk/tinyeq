@@ -20,7 +20,7 @@
 | `src/shared.rs` | Zustand zwischen Steuer- und Audio-Thread (ohne Blockieren im Audio-Thread) |
 | `src/control.rs` | Unix-Socket für die CLI, gemeinsame Ausführung der Anfragen |
 | `src/auth.rs` | PIN, Koppeln (SRP), Geräteschlüssel, TLS-Zertifikat |
-| `src/measure.rs` | Einmessen: Sweep, Aufnahme, Frequenzgang; der Vorschlag entsteht in der App (`AutoEq.kt`) |
+| `src/measure.rs` | Einmessen: Rauschen zum Einpegeln, Sweep, Aufnahme, Frequenzgang; der Vorschlag entsteht in der App (`AutoEq.kt`) |
 | `src/net.rs` | WebSocket-Server, Pegel-Push, Speichern |
 | `src/update.rs` | Signierte Selbst-Updates mit Rückkehr zur alten Version |
 | `src/audio.rs` | PipeWire: Sink-Stream → EQ → Wiedergabe-Stream |

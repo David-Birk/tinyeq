@@ -79,6 +79,10 @@ pub enum Request {
     /// Misst einen Kanal ein: Sweep mit `level` dBFS, aufgenommen vom Eingang `input`.
     /// Der Verlauf kommt als `measurement`-Event.
     Measure { input: String, channel: Channel, level: f32 },
+    /// Rauschen zum Einpegeln; `measurement` meldet dabei den Mikrofonpegel. Wiederholen ändert Kanal
+    /// und Pegel und hält es am Leben.
+    TestTone { input: String, channel: Channel, level: f32 },
+    /// Beendet Messung oder Rauschen.
     StopMeasure,
 }
 
@@ -168,8 +172,19 @@ pub struct MeasureStatus {
     /// Frequenzgang in dB an 240 Stützstellen, logarithmisch von 20 Hz bis 20 kHz.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub db: Vec<f32>,
+    /// Beim Einpegeln: Spitze am Mikrofon in dBFS, und wie laut es ohne Rauschen war.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mic: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub noise: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+}
+
+impl MeasureStatus {
+    pub fn new(phase: MeasurePhase, channel: Channel) -> MeasureStatus {
+        MeasureStatus { phase, channel, db: Vec::new(), mic: None, noise: None, error: None }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -237,7 +252,7 @@ pub fn apply(state: &mut EqState, presets: &mut Presets, request: &Request) -> R
         // Update und PIN laufen außerhalb des Zustands, siehe `control::execute`.
         Request::GetState | Request::ExportPresets | Request::Update | Request::PinChanged => {}
         // Läuft in `measure`, der Zustand bleibt unberührt.
-        Request::Measure { .. } | Request::StopMeasure => {}
+        Request::Measure { .. } | Request::TestTone { .. } | Request::StopMeasure => {}
         &Request::SetBand { id, channel, kind, freq, gain, q, enabled } => {
             finite("freq", freq)?;
             finite("gain", gain)?;

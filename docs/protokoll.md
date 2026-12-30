@@ -21,7 +21,8 @@ Die App und die CLI schicken dieselben Anfragen.
 | `delete_preset` | `name` |
 | `export_presets` | nur WebSocket; die Antwort kommt als `preset_backup` |
 | `measure` | `input` (Name aus `inputs`), `channel`, `level` (−60 bis −10 dBFS): einen Kanal einmessen, dauert etwa 8 s |
-| `stop_measure` | laufende Messung abbrechen |
+| `test_tone` | wie `measure`: Rauschen zum Einpegeln. Wiederholen ändert Kanal und Pegel; nach 6 s ohne Wiederholung endet es |
+| `stop_measure` | laufende Messung oder Rauschen beenden |
 | `import_presets` | `presets` (Format von `presets.json`): gleichnamige ersetzen, andere bleiben |
 
 Der Zustand enthält `channels`: zwei Listen mit je 14 Bändern (`[0]` links,
@@ -41,7 +42,7 @@ WebSocket, Server → App:
 | `preset_backup` (`presets`) | auf `export_presets`: alle Presets samt Inhalt |
 | `meters` (`peak_db`, `clips`) | 20-mal pro Sekunde |
 | `inputs` (`inputs`: `name`, `label`) | angeschlossene Interfaces mit Eingang, beim Verbinden und bei jeder Änderung |
-| `measurement` (`phase`, `channel`, `db`, `error`) | Verlauf einer Messung. `db`: 240 Werte, logarithmisch von 20 Hz bis 20 kHz, ohne Mikrofon-Kalibrierung |
+| `measurement` (`phase`, `channel`, `db`, `mic`, `noise`, `error`) | Verlauf einer Messung oder des Rauschens. `mic`, `noise`: nur beim Rauschen, Spitze am Mikrofon mit und ohne Rauschen in dBFS. `db`: 240 Werte, logarithmisch von 20 Hz bis 20 kHz, ohne Mikrofon-Kalibrierung |
 | `error` (`error`) | bei ungültigen Anfragen |
 
 Zum Testen ohne App: `tinyeq raw '{"cmd":"set_band","id":3,"gain":-3.5}'`

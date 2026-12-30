@@ -24,10 +24,12 @@ Steuert den TinyEQ-Daemon auf einem oder mehreren Rechnern live über das WLAN.
 - **Legacy-Design** im Menü „⋯“ oben: gleiches Aussehen, aber Presets, Kanäle, nummerierte Bänder und alle
   Schalter liegen offen wie in der ersten Version.
 - **Reset** im Menü „⋯“ oben rechts.
-- **Einmessen** im Menü „⋯“ oben, sobald am Rechner ein USB-Interface mit Eingang hängt: Mikrofon wählen, leise
-  anfangen, messen. Die App schlägt Bänder für beide Seiten vor, wahlweise nur bis 300 Hz, und übernimmt sie erst auf
-  Knopfdruck. Für das Behringer ECM8000 ist die allgemeine Kurve des Herstellers dabei; andere Kalibrierdateien
-  (Text mit Frequenz und dB, wie für REW) lassen sich importieren. Angehoben wird höchstens um 3 dB je Band.
+- **Einmessen** im Menü „⋯“ oben, mit einem USB-Interface am Rechner: Ein Assistent führt durch vier Schritte: Eingang
+  und Mikrofon wählen, mit Rauschen einpegeln, Sweeps auf einer oder beiden Seiten, Kurve ansehen und übernehmen.
+  Mehrere Sweeps werden gemittelt, etwa von verschiedenen Plätzen. Die Kurve reicht wahlweise nur bis 300 Hz und gilt
+  erst auf Knopfdruck. Zum Einpegeln braucht der Rechner 0.5.0. Für das Behringer ECM8000 ist die allgemeine Kurve des
+  Herstellers dabei; andere Kalibrierdateien (Text mit Frequenz und dB, wie für REW) lassen sich importieren.
+  Angehoben wird höchstens um 3 dB je Band.
 - **Übersicht:** Beim Start stehen alle gekoppelten und gefundenen Rechner mit ihrem Status da, Tippen verbindet.
   „Zurück“ führt wieder dorthin. **Automatisch verbinden** überspringt sie beim Start.
 - **Mehrere Rechner:** Tippen auf den Titel zeigt alle bekannten und wechselt zwischen ihnen. Rechner

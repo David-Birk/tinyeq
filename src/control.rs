@@ -80,6 +80,11 @@ pub fn execute(shared: &Arc<Shared>, request: &Request, client: u64) -> Response
                 return Response::error(e);
             }
         }
+        Request::TestTone { input, channel, level } => {
+            if let Err(e) = measure::tone(shared, input, *channel, *level) {
+                return Response::error(e);
+            }
+        }
         Request::StopMeasure => shared.measure_stop.store(true, Ordering::Relaxed),
         _ => {}
     }

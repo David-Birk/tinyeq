@@ -9,7 +9,7 @@ use std::sync::Mutex;
 use tokio::sync::watch;
 
 use crate::dsp::CHANNELS;
-use crate::measure::Playing;
+use crate::measure::{Playing, Tone};
 use crate::protocol::{Input, MeasurePhase, MeasureStatus, Meters, UpdatePhase, UpdateStatus};
 use crate::state::{Channel, EqState, Presets, ANTI_CLIP_STEP_DB, MAX_GAIN_DB};
 
@@ -73,7 +73,9 @@ pub struct Shared {
     pub inputs: watch::Sender<Vec<Input>>,
     pub measure: watch::Sender<MeasureStatus>,
     pub measure_stop: AtomicBool,
-    /// Läuft hier ein Sweep, spielt der Ausgang nur ihn.
+    /// Rauschen zum Einpegeln, solange die App es haben will.
+    pub tone: Mutex<Option<Tone>>,
+    /// Läuft hier etwas, spielt der Ausgang nur das: Sweep oder Rauschen.
     pub sweep: Mutex<Option<Playing>>,
     /// Ausgang ausblenden, bevor ein Update neu startet.
     pub muted: AtomicBool,
@@ -94,14 +96,9 @@ impl Shared {
             update: watch::channel(UpdateStatus { phase: UpdatePhase::Idle, error: None }).0,
             pin_changed: watch::channel(()).0,
             inputs: watch::channel(Vec::new()).0,
-            measure: watch::channel(MeasureStatus {
-                phase: MeasurePhase::Idle,
-                channel: Channel::Left,
-                db: Vec::new(),
-                error: None,
-            })
-            .0,
+            measure: watch::channel(MeasureStatus::new(MeasurePhase::Idle, Channel::Left)).0,
             measure_stop: AtomicBool::new(false),
+            tone: Mutex::new(None),
             sweep: Mutex::new(None),
             muted: AtomicBool::new(false),
             peak: std::array::from_fn(|_| AtomicU32::new(0)),

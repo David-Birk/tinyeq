@@ -77,4 +77,22 @@ class AutoEqTest {
             read("""{"event":"inputs","inputs":[{"name":"alsa_input.usb-x","label":"Scarlett"}]}"""),
         )
     }
+
+    @Test
+    fun averagesSweepsPerSide() {
+        val sweeps = listOf(
+            Sweep(Channel.LEFT, listOf(-40f, -30f)),
+            Sweep(Channel.RIGHT, listOf(-20f, -20f)),
+            Sweep(Channel.LEFT, listOf(-50f, -34f)),
+        )
+        assertEquals(mapOf(Channel.LEFT to listOf(-45f, -32f), Channel.RIGHT to listOf(-20f, -20f)), MeasureState(sweeps = sweeps).results)
+    }
+
+    @Test
+    fun judgesTheMicrophoneLevel() {
+        assertEquals(MicLevel.LOUD, micLevel(-10f, -70f))
+        assertEquals(MicLevel.QUIET, micLevel(-60f, -90f))
+        assertEquals(MicLevel.NOISY, micLevel(-45f, -52f))
+        assertEquals(MicLevel.GOOD, micLevel(-30f, -60f))
+    }
 }

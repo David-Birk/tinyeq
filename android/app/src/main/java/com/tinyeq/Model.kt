@@ -146,6 +146,9 @@ sealed class ServerEvent {
         val phase: MeasurePhase,
         val channel: Channel,
         val db: List<Float> = emptyList(),
+        /** Beim Einpegeln: Spitze am Mikrofon in dBFS, und wie laut es ohne Rauschen war. */
+        val mic: Float? = null,
+        val noise: Float? = null,
         val error: String? = null,
     ) : ServerEvent()
 
@@ -239,8 +242,9 @@ object Requests {
         put("from", protocolJson.encodeToJsonElement(Channel.serializer(), from))
     }
 
-    fun measure(input: String, channel: Channel, level: Float): JsonObject = buildJsonObject {
-        put("cmd", "measure")
+    /** [cmd]: `measure` oder `test_tone`. */
+    fun measure(cmd: String, input: String, channel: Channel, level: Float): JsonObject = buildJsonObject {
+        put("cmd", cmd)
         put("input", input)
         put("channel", protocolJson.encodeToJsonElement(Channel.serializer(), channel))
         put("level", level)
