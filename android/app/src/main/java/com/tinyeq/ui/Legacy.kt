@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -32,6 +33,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.tinyeq.Band
+import com.tinyeq.BandType
 import com.tinyeq.Channel
 import com.tinyeq.ChannelMode
 import com.tinyeq.EqState
@@ -41,33 +43,49 @@ import com.tinyeq.suggestedPreamp
 // „Legacy-Design“: die Bedienung der ersten Version im heutigen Aussehen. Alles liegt offen statt in Menüs.
 
 /** Tippen lädt, lange drücken öffnet das Blatt zum Ersetzen und Löschen. */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun PresetStrip(presets: List<String>, active: String?, onLoad: (String) -> Unit, onManage: () -> Unit) {
+    PillRow {
+        for (name in presets) Pill(name, name == active, onLongClick = onManage) { onLoad(name) }
+        GlassButton("+ Speichern", onManage, Modifier.height(40.dp))
+    }
+}
+
+/** Filtertypen als Textknöpfe zum Wischen. */
+@Composable
+internal fun TypeStrip(selected: BandType, color: Color, onSelect: (BandType) -> Unit) {
+    PillRow { for (type in BandType.entries) Pill(type.label, type == selected, color) { onSelect(type) } }
+}
+
+@Composable
+private fun PillRow(content: @Composable RowScope.() -> Unit) {
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
+        content = content,
+    )
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun Pill(text: String, on: Boolean, color: Color = Accent, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .height(40.dp)
+            .clip(CircleShape)
+            .glass(CircleShape, if (on) color else Color.Transparent)
+            .combinedClickable(
+                onLongClickLabel = onLongClick?.let { "Presets verwalten" },
+                onLongClick = onLongClick,
+                onClick = onClick,
+            )
+            .semantics { selected = on }
+            .padding(horizontal = 16.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        for (name in presets) {
-            val on = name == active
-            Box(
-                Modifier
-                    .height(40.dp)
-                    .clip(CircleShape)
-                    .glass(CircleShape, if (on) Accent else Color.Transparent)
-                    .combinedClickable(
-                        onLongClickLabel = "Presets verwalten",
-                        onLongClick = onManage,
-                        onClick = { onLoad(name) },
-                    )
-                    .semantics { selected = on }
-                    .padding(horizontal = 16.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(name, color = Ink, style = MaterialTheme.typography.labelLarge, maxLines = 1)
-            }
-        }
-        GlassButton("+ Speichern", onManage, Modifier.height(40.dp))
+        // Auf den hellen Bandfarben ist nur dunkle Schrift lesbar.
+        val ink = if (on && color != Accent) SceneBase else Ink
+        Text(text, color = ink, style = MaterialTheme.typography.labelLarge, maxLines = 1)
     }
 }
 

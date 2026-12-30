@@ -264,6 +264,7 @@ fun EqScreen(vm: EqViewModel) {
                     if (legacy) BandChips(bands, index, vm::select)
                     BandPanel(
                         band = bands[index],
+                        legacy = legacy,
                         index = index,
                         onEdit = { vm.editBand(index, it) },
                         onCommit = { vm.commitBand(index, it) },
@@ -951,6 +952,7 @@ private fun MeterBar(db: Float, modifier: Modifier = Modifier) {
 @Composable
 private fun BandPanel(
     band: Band,
+    legacy: Boolean,
     index: Int,
     onEdit: (Band) -> Unit,
     onCommit: (Band) -> Unit,
@@ -970,17 +972,22 @@ private fun BandPanel(
             )
             GlassSwitch(band.enabled, { onCommit(band.copy(enabled = it)) }, "Band ${index + 1} an", color)
         }
-        Segmented(
-            BandType.entries,
-            band.type,
-            { onCommit(band.copy(type = it)) },
-            Modifier.fillMaxWidth(),
-            height = 50.dp,
-            radius = 16.dp,
-        ) { type, tint ->
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                FilterGlyph(type, if (type == band.type) color else tint)
-                Text(type.label, color = tint, fontSize = 10.sp, lineHeight = 13.sp, letterSpacing = 0.sp, maxLines = 1)
+        if (legacy) {
+            Spacer(Modifier.height(6.dp))
+            TypeStrip(band.type, color) { onCommit(band.copy(type = it)) }
+        } else {
+            Segmented(
+                BandType.entries,
+                band.type,
+                { onCommit(band.copy(type = it)) },
+                Modifier.fillMaxWidth(),
+                height = 50.dp,
+                radius = 16.dp,
+            ) { type, tint ->
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    FilterGlyph(type, if (type == band.type) color else tint)
+                    Text(type.label, color = tint, fontSize = 10.sp, lineHeight = 13.sp, letterSpacing = 0.sp, maxLines = 1)
+                }
             }
         }
         Spacer(Modifier.height(4.dp))
