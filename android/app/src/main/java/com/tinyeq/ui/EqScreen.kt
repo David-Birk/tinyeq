@@ -2,6 +2,7 @@ package com.tinyeq.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -94,7 +95,6 @@ import com.tinyeq.BuildConfig
 import com.tinyeq.Channel
 import com.tinyeq.ChannelMode
 import com.tinyeq.Connection
-import com.tinyeq.DEFAULT_PORT
 import com.tinyeq.EqState
 import com.tinyeq.EqViewModel
 import com.tinyeq.GAIN_RANGE
@@ -137,7 +137,8 @@ fun EqScreen(vm: EqViewModel) {
     // Verbunden, aber ohne Versionsangabe: Daemon von vor 0.3.0.
     val daemonOutdated = latest != null && connection is Connection.Connected && state != null &&
         daemon.let { it == null || isNewer(latest, it.version) }
-    var showConnect by remember { mutableStateOf(false) }
+    val autoConnect by vm.autoConnect.collectAsStateWithLifecycle()
+    BackHandler(enabled = currentHost != null, onBack = vm::disconnect)
     var showPresets by remember { mutableStateOf(false) }
     var showMeasure by rememberSaveable { mutableStateOf(false) }
     val measure by vm.measuring.state.collectAsStateWithLifecycle()
@@ -171,6 +172,23 @@ fun EqScreen(vm: EqViewModel) {
     val insets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
     Box(Modifier.fillMaxSize().scene()) {
         BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(insets).padding(horizontal = 12.dp)) {
+            val updateButton = @Composable {
+                if (appOutdated || daemonOutdated) {
+                    GlassButton("Update auf $latest verfügbar", { showUpdate = true }, Modifier.fillMaxWidth(), active = true)
+                }
+            }
+            if (currentHost == null) {
+                Landing(
+                    hosts = hosts,
+                    autoConnect = autoConnect,
+                    onAutoConnect = vm::setAutoConnect,
+                    onConnect = vm::connect,
+                    onRemove = vm::removeHost,
+                    reachable = vm::reachable,
+                    updateButton = updateButton,
+                )
+                return@BoxWithConstraints
+            }
             // Auf niedrigen Displays (Querformat, kleine Handys) scrollen statt die Kurve zu quetschen.
             val low = maxHeight < (if (legacy) 800.dp else 700.dp)
             Column(
@@ -186,25 +204,19 @@ fun EqScreen(vm: EqViewModel) {
                     legacy = legacy,
                     onLegacy = vm::toggleLegacy,
                     onHost = vm::connect,
-                    onManageHosts = { showConnect = true },
+                    unprotected = connection is Connection.Connected && state != null && daemon?.pin != true,
+                    onOverview = vm::disconnect,
                     onBypass = vm::toggleBypass,
                     onAutoRaise = vm::toggleAutoRaise,
                     onMeasure = if (measure.inputs.isEmpty()) null else ({ showMeasure = true }),
                     onReset = vm::reset,
                 )
 
-                if (appOutdated || daemonOutdated) {
-                    GlassButton(
-                        "Update auf $latest verfügbar",
-                        { showUpdate = true },
-                        Modifier.fillMaxWidth(),
-                        active = true,
-                    )
-                }
+                updateButton()
 
                 val s = state
                 if (s == null || connection is Connection.NeedsPin || connection is Connection.Untrusted) {
-                    Waiting(connection, curveSize, onPin = { pinDismissed = false }, onPairAgain = vm::pairAgain) { showConnect = true }
+                    Waiting(connection, curveSize, onPin = { pinDismissed = false }, onPairAgain = vm::pairAgain, onOverview = vm::disconnect)
                 } else {
                     val bands = s.bands(mode.shown)
                     val index = selected.coerceIn(0, bands.lastIndex)
@@ -275,19 +287,6 @@ fun EqScreen(vm: EqViewModel) {
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).windowInsetsPadding(insets))
     }
 
-    if (showConnect) {
-        HostsDialog(
-            hosts = hosts,
-            unprotected = connection is Connection.Connected && state != null && daemon?.pin != true,
-            onConnect = {
-                vm.connect(it)
-                showConnect = false
-            },
-            onRemove = vm::removeHost,
-            onDismiss = { showConnect = false },
-        )
-    }
-
     if (needsPin != null && !pinDismissed) {
         PinDialog(currentHost?.name ?: needsPin.target, needsPin.error, vm::pair) { pinDismissed = true }
     }
@@ -354,7 +353,8 @@ private fun TopBar(
     legacy: Boolean,
     onLegacy: () -> Unit,
     onHost: (TinyHost) -> Unit,
-    onManageHosts: () -> Unit,
+    unprotected: Boolean,
+    onOverview: () -> Unit,
     onBypass: () -> Unit,
     onAutoRaise: () -> Unit,
     /** Null, solange am Rechner kein Interface mit Eingang hängt. */
@@ -362,7 +362,7 @@ private fun TopBar(
     onReset: () -> Unit,
 ) {
     val (label, color) = when (connection) {
-        is Connection.Connected -> (current?.name ?: connection.target) to Color(0xFF30D158)
+        is Connection.Connected -> (current?.name ?: connection.target) + (if (unprotected) " · ohne PIN" else "") to Color(0xFF30D158)
         is Connection.Connecting -> "Verbinde mit ${current?.name ?: connection.target} …" to Color(0xFFFFD426)
         is Connection.NeedsPin -> "${current?.name ?: connection.target}: PIN nötig" to Color(0xFFFFD426)
         is Connection.Untrusted -> "${current?.name ?: connection.target}: nicht erkannt" to ClipColor
@@ -403,9 +403,9 @@ private fun TopBar(
                     }
                 }
                 if (hosts.isNotEmpty()) HorizontalDivider(color = GridColor)
-                ChoiceItem("Rechner hinzufügen & verwalten …") {
+                ChoiceItem("Alle Rechner …") {
                     close()
-                    onManageHosts()
+                    onOverview()
                 }
             }
         }
@@ -819,7 +819,7 @@ private fun Waiting(
     modifier: Modifier,
     onPin: () -> Unit,
     onPairAgain: () -> Unit,
-    onConnect: () -> Unit,
+    onOverview: () -> Unit,
 ) {
     Column(
         modifier.fillMaxWidth(),
@@ -830,7 +830,7 @@ private fun Waiting(
         Spacer(Modifier.height(16.dp))
         Text(
             when (connection) {
-                Connection.Disconnected -> "Suche TinyEQ im WLAN …"
+                Connection.Disconnected -> "Nicht verbunden"
                 is Connection.NeedsPin -> "Dieser Rechner ist mit einer PIN geschützt."
                 is Connection.Untrusted ->
                     "Hier antwortet nicht der Rechner, mit dem du gekoppelt bist. Kopple nur neu, wenn du TinyEQ dort neu eingerichtet hast."
@@ -843,8 +843,10 @@ private fun Waiting(
         when (connection) {
             is Connection.NeedsPin -> GlassButton("PIN eingeben", onPin, active = true)
             is Connection.Untrusted -> GlassButton("Neu koppeln", onPairAgain, active = true)
-            else -> GlassButton("Verbinden …", onConnect, active = true)
+            else -> {}
         }
+        Spacer(Modifier.height(8.dp))
+        GlassButton("Alle Rechner", onOverview)
     }
 }
 
@@ -1096,80 +1098,6 @@ private fun OutputPanel(
                 ChoiceItem("Anti-Clip", selected = state.antiClip, onClick = onAntiClip)
             }
         }
-    }
-}
-
-/** Bekannte Rechner verbinden oder vergessen, neue von Hand eintragen. */
-@Composable
-private fun HostsDialog(
-    hosts: List<TinyHost>,
-    unprotected: Boolean,
-    onConnect: (TinyHost) -> Unit,
-    onRemove: (TinyHost) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var manual by remember { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Rechner") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                for (host in hosts) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(
-                            Modifier.weight(1f).clickable(onClickLabel = "Verbinden") { onConnect(host) }.padding(vertical = 8.dp),
-                        ) {
-                            Text(host.name, color = Ink, style = MaterialTheme.typography.bodyLarge)
-                            if (host.host != host.name) {
-                                Text(host.host, color = Muted, style = MaterialTheme.typography.bodySmall)
-                            }
-                        }
-                        TextButton(onClick = { onRemove(host) }) { Text("Entfernen", color = Muted) }
-                    }
-                }
-                if (unprotected) {
-                    Text(
-                        "Der verbundene Rechner hat keine PIN, jeder im WLAN kann ihn steuern. Setzen: dort „tinyeq pin“ ausführen.",
-                        Modifier.padding(vertical = 8.dp),
-                        color = Color(0xFFFFD426),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-                Text(
-                    "Rechner im selben WLAN erscheinen von selbst.",
-                    Modifier.padding(vertical = 8.dp),
-                    color = Muted,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                OutlinedTextField(
-                    value = manual,
-                    onValueChange = { manual = it },
-                    label = { Text("IP oder Hostname[:Port]") },
-                    singleLine = true,
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = manual.isNotBlank(),
-                onClick = {
-                    val (host, port) = parseHost(manual)
-                    onConnect(TinyHost(manual.trim(), host, port))
-                },
-            ) { Text("Verbinden") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Schließen") } },
-    )
-}
-
-private fun parseHost(input: String): Pair<String, Int> {
-    val text = input.trim()
-    val colon = text.lastIndexOf(':')
-    // Genau ein Doppelpunkt: host:port. Mehrere: IPv6-Adresse ohne Port.
-    return if (colon > 0 && text.indexOf(':') == colon) {
-        text.substring(0, colon) to (text.substring(colon + 1).toIntOrNull() ?: DEFAULT_PORT)
-    } else {
-        text to DEFAULT_PORT
     }
 }
 

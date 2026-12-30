@@ -6,6 +6,8 @@ import android.net.Uri
 import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import java.net.InetSocketAddress
+import java.net.Socket
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -31,6 +33,8 @@ private const val KEY_PORT = "port"
 private const val KEY_HOSTS = "hosts"
 private const val KEY_CURRENT = "current"
 private const val KEY_LEGACY = "legacy"
+private const val KEY_AUTO_CONNECT = "auto_connect"
+private const val PROBE_TIMEOUT_MS = 1500
 
 /**
  * Der lokale Zustand ist führend: Änderungen landen sofort in [state] und werden
@@ -72,10 +76,15 @@ class EqViewModel(app: Application) : AndroidViewModel(app) {
     private val _legacy = MutableStateFlow(prefs.getBoolean(KEY_LEGACY, false))
     val legacy: StateFlow<Boolean> = _legacy.asStateFlow()
 
+    /** Beim Start gleich zum letzten Rechner statt zur Übersicht. */
+    private val _autoConnect = MutableStateFlow(prefs.getBoolean(KEY_AUTO_CONNECT, false))
+    val autoConnect: StateFlow<Boolean> = _autoConnect.asStateFlow()
+
     /** Alle bekannten Rechner: gefunden oder von Hand eingetragen. */
     private val _hosts = MutableStateFlow(loadHosts())
     val hosts: StateFlow<List<TinyHost>> = _hosts.asStateFlow()
 
+    /** Null: Die Übersicht der Rechner ist zu sehen. */
     private val _currentHost = MutableStateFlow<TinyHost?>(null)
     val currentHost: StateFlow<TinyHost?> = _currentHost.asStateFlow()
 
@@ -133,8 +142,10 @@ class EqViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             discoverTinyEq(app).collect(::onFound)
         }
-        val last = prefs.getString(KEY_CURRENT, null)
-        (_hosts.value.find { it.name == last } ?: _hosts.value.firstOrNull())?.let(::connect)
+        if (_autoConnect.value) {
+            val last = prefs.getString(KEY_CURRENT, null)
+            _hosts.value.find { it.name == last }?.let(::connect)
+        }
     }
 
     /** Fragt nach neuen Versionen, höchstens einmal pro Stunde. */
@@ -187,24 +198,39 @@ class EqViewModel(app: Application) : AndroidViewModel(app) {
 
     fun removeHost(host: TinyHost) {
         _hosts.update { it - host }
-        if (_currentHost.value == host) {
-            client.close()
-            forgetState()
-            _currentHost.value = null
-        }
+        if (_currentHost.value == host) disconnect()
         saveHosts()
+    }
+
+    /** Zurück zur Übersicht. */
+    fun disconnect() {
+        flush()
+        client.close()
+        forgetState()
+        _currentHost.value = null
+    }
+
+    fun setAutoConnect(on: Boolean) {
+        _autoConnect.value = on
+        prefs.edit().putBoolean(KEY_AUTO_CONNECT, on).apply()
+    }
+
+    /** Antwortet unter der Adresse jemand? Sagt nichts darüber, ob es der gekoppelte Rechner ist. */
+    suspend fun reachable(host: TinyHost): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            Socket().use { it.connect(InetSocketAddress(host.host, host.port), PROBE_TIMEOUT_MS) }
+        }.isSuccess
     }
 
     private fun onFound(host: TinyHost) {
         val current = _currentHost.value
         when {
-            current == null -> connect(host)
             // Neue Adresse (DHCP): dorthin verbinden. Sonst höchstens den Namen übernehmen.
-            current.sameAs(host) && (current.host != host.host || current.port != host.port) &&
+            current != null && current.sameAs(host) && (current.host != host.host || current.port != host.port) &&
                 connection.value !is Connection.Connected -> connect(host)
             else -> {
                 _hosts.update { it.merge(host) }
-                if (current.sameAs(host)) _currentHost.value = _hosts.value.first { it.sameAs(host) }
+                if (current?.sameAs(host) == true) _currentHost.value = _hosts.value.first { it.sameAs(host) }
                 saveHosts()
             }
         }
@@ -241,7 +267,8 @@ class EqViewModel(app: Application) : AndroidViewModel(app) {
     private fun saveHosts() {
         prefs.edit()
             .putString(KEY_HOSTS, protocolJson.encodeToString(_hosts.value))
-            .putString(KEY_CURRENT, _currentHost.value?.name)
+            // In der Übersicht bleibt der letzte Rechner gemerkt.
+            .apply { _currentHost.value?.let { putString(KEY_CURRENT, it.name) } }
             .apply()
     }
 

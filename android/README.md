@@ -28,6 +28,8 @@ Steuert den TinyEQ-Daemon auf einem oder mehreren Rechnern live über das WLAN.
   anfangen, messen. Die App schlägt Bänder für beide Seiten vor, wahlweise nur bis 300 Hz, und übernimmt sie erst auf
   Knopfdruck. Für das Behringer ECM8000 ist die allgemeine Kurve des Herstellers dabei; andere Kalibrierdateien
   (Text mit Frequenz und dB, wie für REW) lassen sich importieren. Angehoben wird höchstens um 3 dB je Band.
+- **Übersicht:** Beim Start stehen alle gekoppelten und gefundenen Rechner mit ihrem Status da, Tippen verbindet.
+  „Zurück“ führt wieder dorthin. **Automatisch verbinden** überspringt sie beim Start.
 - **Mehrere Rechner:** Tippen auf den Titel zeigt alle bekannten und wechselt zwischen ihnen. Rechner
   im WLAN findet die App per mDNS (`_tinyeq._tcp`), auch nach einem Adresswechsel; andere lassen
   sich von Hand eintragen.
