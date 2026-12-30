@@ -70,6 +70,11 @@ enum Command {
         #[arg(value_enum)]
         mode: Option<Switch>,
     },
+    /// Anti-Clip an/aus (senkt den Preamp bei Clipping); ohne Angabe umschalten
+    AntiClip {
+        #[arg(value_enum)]
+        mode: Option<Switch>,
+    },
     /// Setzt den Preamp auf den Auto-Gain-Vorschlag
     AutoGain,
     /// Kopiert alle Bänder eines Kanals auf den anderen
@@ -131,6 +136,7 @@ fn run(command: Command) -> anyhow::Result<()> {
         },
         Command::Preamp { gain } => Request::SetPreamp { gain },
         Command::Bypass { mode } => Request::Bypass { on: mode.map(|m| matches!(m, Switch::On)) },
+        Command::AntiClip { mode } => Request::AntiClip { on: mode.map(|m| matches!(m, Switch::On)) },
         Command::AutoGain => Request::AutoGain,
         Command::Copy { from } => Request::CopyChannel { from },
         Command::Reset => Request::Reset,
@@ -176,9 +182,10 @@ fn daemon(target: Option<String>, port: u16) -> anyhow::Result<()> {
 fn print_status(response: &Response) {
     let Some(state) = &response.state else { return };
     println!(
-        "Preamp {:+.1} dB   Bypass {}",
+        "Preamp {:+.1} dB   Bypass {}   Anti-Clip {}",
         state.preamp,
-        if state.bypass { "an" } else { "aus" }
+        if state.bypass { "an" } else { "aus" },
+        if state.anti_clip { "an" } else { "aus" }
     );
     if response.presets.is_some() {
         println!("Preset {}", response.preset.as_deref().unwrap_or("–"));

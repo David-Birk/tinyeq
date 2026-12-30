@@ -82,6 +82,7 @@ tinyeq band 0 --type low-shelf --freq 80 --gain 3 --q 0.7
 tinyeq band 9 --off
 tinyeq auto-gain                             # Preamp gegen Clipping
 tinyeq preamp -6
+tinyeq anti-clip off                         # Anti-Clip aus/an (Standard: an)
 tinyeq bypass                                # A/B umschalten
 tinyeq reset
 tinyeq preset save Abend                     # Bänder + Preamp speichern (überschreibt)
@@ -90,7 +91,12 @@ tinyeq preset load Abend
 tinyeq preset delete Abend
 ```
 
-Ein Preset enthält die Bänder beider Kanäle und den Preamp, aber nicht den Bypass.
+Ein Preset enthält die Bänder beider Kanäle und den Preamp, aber nicht Bypass und Anti-Clip.
+
+**Anti-Clip** prüft alle 100 ms, ob das Signal nach dem EQ über 0 dBFS lag, und senkt den
+Preamp dann um 0,5 dB, bis nichts mehr clippt (höchstens bis −24 dB). Er geht nicht von
+selbst wieder hoch. Es ist kein Limiter: Der erste Clip kommt noch durch. Im Bypass ist
+Anti-Clip wirkungslos, weil der Preamp dort nicht gilt.
 
 Typen: `peak`, `low-shelf`, `high-shelf`, `low-pass`, `high-pass`, `notch`.
 
@@ -105,6 +111,7 @@ Die App und die CLI schicken dieselben Anfragen.
 | `set_band` | `id`, optional `channel` (`left`/`right`, ohne: beide), `type`, `freq`, `gain`, `q`, `enabled` |
 | `set_preamp` | `gain` |
 | `bypass` | optional `on` (ohne: umschalten) |
+| `anti_clip` | optional `on` (ohne: umschalten) |
 | `auto_gain` | |
 | `copy_channel` | `from` (`left`/`right`): alle Bänder auf den anderen Kanal kopieren |
 | `reset` | |

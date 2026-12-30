@@ -40,6 +40,11 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         on: Option<bool>,
     },
+    /// Anti-Clip an/aus; ohne `on` wird umgeschaltet.
+    AntiClip {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        on: Option<bool>,
+    },
     AutoGain,
     /// Kopiert alle Bänder von `from` auf den anderen Kanal.
     CopyChannel {
@@ -177,6 +182,7 @@ pub fn apply(state: &mut EqState, presets: &mut Presets, request: &Request) -> R
             state.preamp = gain.clamp(-MAX_GAIN_DB, MAX_GAIN_DB);
         }
         &Request::Bypass { on } => state.bypass = on.unwrap_or(!state.bypass),
+        &Request::AntiClip { on } => state.anti_clip = on.unwrap_or(!state.anti_clip),
         Request::AutoGain => state.preamp = dsp::suggested_preamp(state, dsp::SAMPLE_RATE),
         &Request::CopyChannel { from } => {
             state.channels[from.other().index()] = state.channels[from.index()];

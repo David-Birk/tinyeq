@@ -30,6 +30,8 @@ use crate::shared::Shared;
 use crate::state::{self, EqState, Presets};
 
 const METER_INTERVAL: Duration = Duration::from_millis(50);
+/// Länger als Puffer und Glättung, damit ein Schritt wirkt, bevor der nächste folgt.
+const ANTI_CLIP_INTERVAL: Duration = Duration::from_millis(100);
 const SAVE_DELAY: Duration = Duration::from_millis(500);
 
 static NEXT_CLIENT: AtomicU64 = AtomicU64::new(1);
@@ -54,6 +56,7 @@ pub fn spawn(shared: Arc<Shared>, port: u16, state_path: PathBuf, presets_path: 
         runtime.block_on(async move {
             tokio::spawn(save_on_change(shared.clone(), state_path));
             tokio::spawn(save_presets_on_change(shared.clone(), presets_path));
+            tokio::spawn(anti_clip(shared.clone()));
             let (meter_tx, meter_rx) = watch::channel(shared.take_meters());
             tokio::spawn(publish_meters(shared.clone(), meter_tx));
 
@@ -87,6 +90,15 @@ async fn save_presets_on_change(shared: Arc<Shared>, path: PathBuf) {
         if let Err(e) = state::save_presets(&path, &snapshot) {
             eprintln!("Speichern nach {} fehlgeschlagen: {e}", path.display());
         }
+    }
+}
+
+async fn anti_clip(shared: Arc<Shared>) {
+    let mut tick = tokio::time::interval(ANTI_CLIP_INTERVAL);
+    let mut seen = 0;
+    loop {
+        tick.tick().await;
+        shared.anti_clip(&mut seen);
     }
 }
 

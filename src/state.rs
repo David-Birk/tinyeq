@@ -13,6 +13,8 @@ use serde::{Deserialize, Serialize};
 pub const NUM_BANDS: usize = 10;
 pub const CHANNELS: usize = 2;
 pub const MAX_GAIN_DB: f32 = 24.0;
+/// So weit senkt Anti-Clip den Preamp pro Schritt.
+pub const ANTI_CLIP_STEP_DB: f32 = 0.5;
 pub const MAX_PRESET_NAME: usize = 40;
 
 const DEFAULT_FREQS: [f32; NUM_BANDS] =
@@ -115,6 +117,8 @@ pub struct EqState {
     pub channels: ChannelBands,
     pub preamp: f32,
     pub bypass: bool,
+    /// Preamp bei Clipping automatisch senken.
+    pub anti_clip: bool,
 }
 
 /// Lesen auch des alten Formats mit nur einem Bandsatz (`bands`) für beide Kanäle.
@@ -128,11 +132,19 @@ struct StateRepr {
     preamp: f32,
     #[serde(default)]
     bypass: bool,
+    #[serde(default)]
+    anti_clip: Option<bool>,
 }
 
 impl From<StateRepr> for EqState {
     fn from(r: StateRepr) -> EqState {
-        EqState { channels: channels_or_legacy(r.channels, r.bands), preamp: r.preamp, bypass: r.bypass }
+        EqState {
+            channels: channels_or_legacy(r.channels, r.bands),
+            preamp: r.preamp,
+            bypass: r.bypass,
+            // Fehlt in älteren Dateien; der Schutz ist dann an.
+            anti_clip: r.anti_clip.unwrap_or(true),
+        }
     }
 }
 
@@ -145,7 +157,7 @@ impl Default for EqState {
             q: 1.0,
             enabled: true,
         });
-        EqState { channels: [bands; CHANNELS], preamp: 0.0, bypass: false }
+        EqState { channels: [bands; CHANNELS], preamp: 0.0, bypass: false, anti_clip: true }
     }
 }
 
@@ -330,6 +342,7 @@ mod tests {
         let obj = value.as_object_mut().unwrap();
         let channels = obj.remove("channels").unwrap();
         obj.insert("bands".into(), channels[0].clone());
+        obj.remove("anti_clip");
         value
     }
 
@@ -344,6 +357,7 @@ mod tests {
         assert_eq!(loaded.channels[0][3].gain, -3.0);
         assert_eq!(loaded.channels[1][3].gain, -3.0);
         assert_eq!(loaded.preamp, -2.0);
+        assert!(loaded.anti_clip);
         assert!(loaded.linked());
     }
 
