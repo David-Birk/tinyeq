@@ -4,15 +4,23 @@ Steuert den TinyEQ-Daemon auf dem Tiny live über das WLAN.
 
 - **Kurve:** Bandpunkte mit einem Finger ziehen (Frequenz und Gain). Mit zwei Fingern
   spreizen oder stauchen ändert die Breite (Q) des ausgewählten Bands.
-- **Bandleiste 1–10:** Band auswählen. Darunter Filtertyp, An/Aus und Feinregler für
+- **Band auswählen:** Punkt in der Kurve antippen. Darunter Filtertyp, An/Aus und Feinregler für
   Frequenz, Gain und Q.
-- **Preset-Leiste oben:** Tippen lädt ein Preset, lange drücken überschreibt es mit den
-  aktuellen Werten oder löscht es. „+ Speichern“ legt ein neues an. Hervorgehoben ist das
-  Preset, das genau eingestellt ist; nach jeder Änderung an Bändern oder Preamp nicht mehr.
-- **Preamp, Auto-Gain, Bypass** für den A/B-Vergleich, Pegelanzeige mit Clip-LED.
-- **Anti-Clip** (neben der Clip-LED): senkt den Preamp bei Clipping automatisch in 0,5-dB-Schritten.
-- **Verbindung:** findet den Tiny per mDNS (`_tinyeq._tcp`). Alternativ IP über
-  den Verbindungs-Chip oben eingeben. Die letzte Adresse wird gespeichert.
+- **Preset-Menü:** Zeigt das eingestellte Preset und lädt andere. Ein blauer Punkt heißt „seitdem
+  geändert“; dann erscheint daneben „Sichern“. Im Preset-Blatt lässt sich das geänderte
+  aktualisieren oder ein neues anlegen, ersetzen und löschen.
+- **Presets sichern:** Sie liegen auf dem Rechner, nicht in der App. Im Preset-Blatt lassen sie sich
+  zusätzlich als Datei exportieren und (auch auf einem anderen Rechner) wieder importieren.
+- **Kanal-Menü:** L + R, Links oder Rechts bearbeiten; einen Kanal auf den anderen kopieren.
+- **Bypass** oben für den A/B-Vergleich. Pegelanzeige in dBFS mit Clip-LED unter der Kurve.
+- **Preamp** unten; im Menü „⋯“ daneben Auto-Gain und Anti-Clip.
+- **Anti-Clip** senkt den Preamp kurz vor und bei Clipping automatisch in 0,5-dB-Schritten
+  und hebt ihn bei viel Luft langsam wieder an, höchstens bis 0 dB.
+  Das Anheben lässt sich oben im Menü „⋯“ mit **Auto-Lauter** abschalten.
+- **Reset** im Menü „⋯“ oben rechts.
+- **Mehrere Rechner:** Tippen auf den Titel zeigt alle bekannten und wechselt zwischen ihnen. Rechner
+  im WLAN findet die App per mDNS (`_tinyeq._tcp`), auch nach einem Adresswechsel; andere lassen
+  sich von Hand eintragen.
 
 Die Kurve rechnet die App selbst mit denselben Formeln wie der Daemon. Deshalb
 reagiert sie ohne Verzögerung; zum Tiny gehen höchstens 40 Updates pro Sekunde.

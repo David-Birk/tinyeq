@@ -25,9 +25,10 @@ use tokio::sync::watch;
 
 use crate::control;
 use crate::dsp;
-use crate::protocol::{Event, Meters, Request};
-use crate::shared::Shared;
+use crate::protocol::{Event, Meters, Request, UpdateStatus};
+use crate::shared::{AntiClipMemory, Shared};
 use crate::state::{self, EqState, Presets};
+use crate::update;
 
 const METER_INTERVAL: Duration = Duration::from_millis(50);
 /// Länger als Puffer und Glättung, damit ein Schritt wirkt, bevor der nächste folgt.
@@ -95,10 +96,10 @@ async fn save_presets_on_change(shared: Arc<Shared>, path: PathBuf) {
 
 async fn anti_clip(shared: Arc<Shared>) {
     let mut tick = tokio::time::interval(ANTI_CLIP_INTERVAL);
-    let mut seen = 0;
+    let mut memory = AntiClipMemory::default();
     loop {
         tick.tick().await;
-        shared.anti_clip(&mut seen);
+        shared.anti_clip(&mut memory);
     }
 }
 
@@ -123,11 +124,12 @@ async fn client(socket: WebSocket, app: App) {
     let mut changes = app.shared.changes.subscribe();
     let mut presets = app.shared.presets.subscribe();
     let mut meters = app.meters.clone();
+    let mut update = app.shared.update.subscribe();
 
     let initial = changes.borrow_and_update().state;
     let events = {
         let presets = presets.borrow_and_update();
-        [presets_event(&presets), state_event(initial, &presets)]
+        [daemon_event(&update.borrow_and_update()), presets_event(&presets), state_event(initial, &presets)]
     };
     for event in &events {
         if send(&mut sink, event).await.is_err() {
@@ -163,6 +165,12 @@ async fn client(socket: WebSocket, app: App) {
                 }
                 Some(state)
             },
+            changed = update.changed() => {
+                if changed.is_err() {
+                    break;
+                }
+                Some(daemon_event(&update.borrow_and_update()))
+            },
             changed = meters.changed() => {
                 if changed.is_err() {
                     break;
@@ -179,7 +187,7 @@ async fn client(socket: WebSocket, app: App) {
     }
 }
 
-fn handle(shared: &Shared, text: &str, client: u64) -> Option<Event> {
+fn handle(shared: &Arc<Shared>, text: &str, client: u64) -> Option<Event> {
     let request = match serde_json::from_str::<Request>(text) {
         Ok(request) => request,
         Err(e) => return Some(Event::Error { error: format!("Ungültige Anfrage: {e}") }),
@@ -188,9 +196,10 @@ fn handle(shared: &Shared, text: &str, client: u64) -> Option<Event> {
     if !response.ok {
         return Some(Event::Error { error: response.error.unwrap_or_default() });
     }
-    // Änderungen kommen über `changes`; nur get_state braucht eine direkte Antwort.
+    // Änderungen kommen über `changes`; nur Abfragen brauchen eine direkte Antwort.
     match (request, response.state) {
         (Request::GetState, Some(state)) => Some(state_event(state, &shared.presets.borrow())),
+        (Request::ExportPresets, _) => Some(Event::PresetBackup { presets: shared.presets.borrow().clone() }),
         _ => None,
     }
 }
@@ -201,6 +210,10 @@ fn state_event(state: EqState, presets: &Presets) -> Event {
         suggested_preamp: dsp::suggested_preamp(&state, dsp::SAMPLE_RATE),
         preset: state::matching_preset(&state, presets),
     }
+}
+
+fn daemon_event(status: &UpdateStatus) -> Event {
+    Event::Daemon { version: update::VERSION.into(), update: status.clone() }
 }
 
 fn presets_event(presets: &Presets) -> Event {

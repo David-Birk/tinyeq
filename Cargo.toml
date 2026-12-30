@@ -1,6 +1,6 @@
 [package]
 name = "tinyeq"
-version = "0.1.0"
+version = "0.3.0"
 edition = "2021"
 description = "Live-Parametric-EQ als PipeWire-Node, steuerbar per CLI"
 
@@ -16,6 +16,9 @@ rtrb = "0.3"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time"] }
 axum = { version = "0.7", features = ["ws"] }
 futures-util = "0.3"
+ureq = "3"
+ring = "0.17"
 
 [profile.release]
 lto = true
+strip = true

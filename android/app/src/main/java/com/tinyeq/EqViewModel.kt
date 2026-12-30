@@ -2,9 +2,11 @@ package com.tinyeq
 
 import android.app.Application
 import android.content.Context
+import android.net.Uri
 import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -12,14 +14,22 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.JsonObject
 
 private const val SEND_INTERVAL_MS = 25L // höchstens 40 Updates pro Sekunde
 private const val CLIP_HOLD_MS = 1500L
-private const val KEY_HOST = "host"
+private const val RECONNECT_WAIT_MS = 8000L
+private const val KEY_HOST = "host" // bis 0.2.0: nur eine Adresse
 private const val KEY_PORT = "port"
+private const val KEY_HOSTS = "hosts"
+private const val KEY_CURRENT = "current"
 
 /**
  * Der lokale Zustand ist führend: Änderungen landen sofort in [state] und werden
@@ -57,11 +67,31 @@ class EqViewModel(app: Application) : AndroidViewModel(app) {
     /** Beim ersten Zustand: sind die Kanäle verschieden, mit „Links“ starten. */
     private var modeChosen = false
 
-    private val _discovered = MutableStateFlow<List<TinyHost>>(emptyList())
-    val discovered: StateFlow<List<TinyHost>> = _discovered.asStateFlow()
+    /** Alle bekannten Rechner: gefunden oder von Hand eingetragen. */
+    private val _hosts = MutableStateFlow(loadHosts())
+    val hosts: StateFlow<List<TinyHost>> = _hosts.asStateFlow()
+
+    private val _currentHost = MutableStateFlow<TinyHost?>(null)
+    val currentHost: StateFlow<TinyHost?> = _currentHost.asStateFlow()
+
+    /** Zum Speichern bereite Presets; die Oberfläche fragt dann nach dem Ort. */
+    private val _backupReady = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val backupReady: SharedFlow<Unit> = _backupReady.asSharedFlow()
+    private var backup: String? = null
+
+    /** Gelesene Sicherung, die noch bestätigt werden muss. */
+    private val _pendingImport = MutableStateFlow<JsonObject?>(null)
+    val pendingImport: StateFlow<JsonObject?> = _pendingImport.asStateFlow()
 
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
+
+    private val updater = Updater(app)
+    val appUpdate: StateFlow<AppUpdate> = updater.state
+
+    /** Null, solange der Daemon seine Version nicht genannt hat (vor 0.3.0 oder nicht verbunden). */
+    private val _daemon = MutableStateFlow<ServerEvent.Daemon?>(null)
+    val daemon: StateFlow<ServerEvent.Daemon?> = _daemon.asStateFlow()
 
     private var draggingBand: Int? = null
     private var draggingPreamp = false
@@ -74,23 +104,152 @@ class EqViewModel(app: Application) : AndroidViewModel(app) {
     init {
         viewModelScope.launch { client.events.collect { onEvent(it) } }
         viewModelScope.launch {
+            // Nach Neustart oder Rechnerwechsel gilt die alte Version nicht mehr.
+            connection.collect { if (it !is Connection.Connected) _daemon.value = null }
+        }
+        viewModelScope.launch {
             while (isActive) {
                 delay(SEND_INTERVAL_MS)
                 flush()
             }
         }
         viewModelScope.launch {
-            discoverTinyEq(app).collect { host ->
-                _discovered.update { list -> list.filterNot { it.name == host.name } + host }
-                if (connection.value is Connection.Disconnected) connect(host.host, host.port)
-            }
+            discoverTinyEq(app).collect(::onFound)
         }
-        prefs.getString(KEY_HOST, null)?.let { connect(it, prefs.getInt(KEY_PORT, DEFAULT_PORT)) }
+        val last = prefs.getString(KEY_CURRENT, null)
+        (_hosts.value.find { it.name == last } ?: _hosts.value.firstOrNull())?.let(::connect)
     }
 
-    fun connect(host: String, port: Int) {
-        prefs.edit().putString(KEY_HOST, host).putInt(KEY_PORT, port).apply()
-        client.connect(host, port)
+    /** Fragt nach neuen Versionen, höchstens einmal pro Stunde. */
+    fun checkForUpdates() {
+        viewModelScope.launch { updater.check() }
+    }
+
+    fun updateApp() {
+        viewModelScope.launch { updater.install() }
+    }
+
+    fun updateDaemon() = client.send(Requests.simple("update"))
+
+    /** Wechselt zu [host] und merkt ihn sich. */
+    fun connect(host: TinyHost) {
+        flush()
+        // Nichts vom vorigen Rechner darf angezeigt oder an den neuen geschickt werden.
+        forgetState()
+        _hosts.update { it.merge(host) }
+        _currentHost.value = host
+        saveHosts()
+        client.connect(host.host, host.port)
+    }
+
+    fun removeHost(host: TinyHost) {
+        _hosts.update { it - host }
+        if (_currentHost.value == host) {
+            client.close()
+            forgetState()
+            _currentHost.value = null
+        }
+        saveHosts()
+    }
+
+    private fun onFound(host: TinyHost) {
+        val current = _currentHost.value
+        when {
+            current == null -> connect(host)
+            // Neue Adresse (DHCP): dorthin verbinden. Sonst höchstens den Namen übernehmen.
+            current.sameAs(host) && (current.host != host.host || current.port != host.port) &&
+                connection.value !is Connection.Connected -> connect(host)
+            else -> {
+                _hosts.update { it.merge(host) }
+                if (current.sameAs(host)) _currentHost.value = host
+                saveHosts()
+            }
+        }
+    }
+
+    private fun forgetState() {
+        draggingBand = null
+        draggingPreamp = false
+        dirtyBands.clear()
+        dirtyPreamp = false
+        lastClips = -1
+        clipUntil = 0
+        modeChosen = false
+        _mode.value = ChannelMode.BOTH
+        _state.value = null
+        _meters.value = null
+        _clipping.value = false
+        _presets.value = emptyList()
+        _activePreset.value = null
+        _daemon.value = null
+        _pendingImport.value = null
+    }
+
+    private fun loadHosts(): List<TinyHost> {
+        prefs.getString(KEY_HOSTS, null)?.let { json ->
+            runCatching { return protocolJson.decodeFromString<List<TinyHost>>(json) }
+        }
+        val old = prefs.getString(KEY_HOST, null) ?: return emptyList()
+        return listOf(TinyHost(old, old, prefs.getInt(KEY_PORT, DEFAULT_PORT)))
+    }
+
+    private fun saveHosts() {
+        prefs.edit()
+            .putString(KEY_HOSTS, protocolJson.encodeToString(_hosts.value))
+            .putString(KEY_CURRENT, _currentHost.value?.name)
+            .apply()
+    }
+
+    fun exportPresets() {
+        if (backupSupported()) client.send(Requests.simple("export_presets"))
+    }
+
+    /** Schreibt die zuletzt angeforderte Sicherung in die gewählte Datei. */
+    fun writeBackup(uri: Uri) {
+        val text = backup
+        viewModelScope.launch {
+            val written = text != null && withContext(Dispatchers.IO) {
+                runCatching {
+                    val stream = checkNotNull(getApplication<Application>().contentResolver.openOutputStream(uri, "wt"))
+                    stream.use { it.write(text.toByteArray()) }
+                }.isSuccess
+            }
+            _messages.emit(if (written) "Presets gesichert" else "Sichern fehlgeschlagen")
+        }
+    }
+
+    fun readBackup(uri: Uri) {
+        viewModelScope.launch {
+            val presets = withContext(Dispatchers.IO) {
+                runCatching {
+                    val stream = checkNotNull(getApplication<Application>().contentResolver.openInputStream(uri))
+                    parseBackup(stream.reader().use { it.readText() })
+                }.getOrNull()
+            }
+            if (presets == null) _messages.emit("Das ist keine Preset-Sicherung") else _pendingImport.value = presets
+        }
+    }
+
+    fun finishImport(confirmed: Boolean) {
+        val presets = _pendingImport.value ?: return
+        _pendingImport.value = null
+        if (!confirmed) return
+        viewModelScope.launch {
+            // Während der Dateiauswahl trennt Android die Verbindung, sie kommt gleich wieder.
+            withTimeoutOrNull(RECONNECT_WAIT_MS) { _daemon.first { it != null } }
+            if (backupSupported()) client.send(Requests.importPresets(presets))
+        }
+    }
+
+    private fun backupSupported(): Boolean {
+        if (connection.value !is Connection.Connected) {
+            _messages.tryEmit("Nicht verbunden")
+        } else if (_daemon.value == null) {
+            _messages.tryEmit("TinyEQ auf diesem Rechner ist zu alt dafür")
+        } else {
+            return true
+        }
+        return false
     }
 
     fun select(index: Int) {
@@ -172,6 +331,13 @@ class EqViewModel(app: Application) : AndroidViewModel(app) {
         client.send(Requests.antiClip(!s.antiClip))
     }
 
+    fun toggleAutoRaise() {
+        val s = _state.value ?: return
+        val on = !(s.autoRaise ?: return)
+        _state.value = s.copy(autoRaise = on)
+        client.send(Requests.autoRaise(on))
+    }
+
     fun loadPreset(name: String) {
         flush()
         _activePreset.value = name
@@ -247,6 +413,11 @@ class EqViewModel(app: Application) : AndroidViewModel(app) {
                 _clipping.value = now < clipUntil
             }
             is ServerEvent.Presets -> _presets.value = event.presets
+            is ServerEvent.PresetBackup -> {
+                backup = event.presets.toString()
+                _backupReady.tryEmit(Unit)
+            }
+            is ServerEvent.Daemon -> _daemon.value = event
             is ServerEvent.Error -> _messages.tryEmit(event.error)
         }
     }

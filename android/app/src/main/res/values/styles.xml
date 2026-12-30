@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Dunkler Startbildschirm, damit beim Öffnen nichts aufblitzt. -->
+    <style name="Theme.TinyEQ" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0A0B0F</item>
+    </style>
+</resources>

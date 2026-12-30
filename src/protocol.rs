@@ -45,6 +45,11 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         on: Option<bool>,
     },
+    /// Automatisches Anheben an/aus; ohne `on` wird umgeschaltet.
+    AutoRaise {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        on: Option<bool>,
+    },
     AutoGain,
     /// Kopiert alle Bänder von `from` auf den anderen Kanal.
     CopyChannel {
@@ -61,6 +66,14 @@ pub enum Request {
     DeletePreset {
         name: String,
     },
+    /// Alle Presets samt Inhalt anfordern; über WebSocket kommt `preset_backup`.
+    ExportPresets,
+    /// Gesicherte Presets zurückspielen; gleichnamige werden ersetzt, andere bleiben.
+    ImportPresets {
+        presets: Presets,
+    },
+    /// Daemon auf die neueste Version bringen; der Verlauf kommt als `daemon`-Event.
+    Update,
 }
 
 impl Request {
@@ -79,8 +92,33 @@ pub enum Event {
     State { state: EqState, suggested_preamp: f32, preset: Option<String> },
     /// Namen aller Presets, beim Verbinden und nach jeder Änderung der Liste.
     Presets { presets: Vec<String> },
+    /// Antwort auf `export_presets`, im Format von `presets.json`.
+    PresetBackup { presets: Presets },
     Meters { peak_db: [f32; CHANNELS], clips: u64 },
     Error { error: String },
+    /// Version des Daemons und Stand eines Updates, beim Verbinden und bei jeder Änderung.
+    Daemon {
+        version: String,
+        #[serde(flatten)]
+        update: UpdateStatus,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdatePhase {
+    Idle,
+    Running,
+    Restarting,
+    Failed,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateStatus {
+    #[serde(rename = "update")]
+    pub phase: UpdatePhase,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -145,7 +183,8 @@ pub fn apply(state: &mut EqState, presets: &mut Presets, request: &Request) -> R
     let before = *state;
     let mut presets_changed = false;
     match request {
-        Request::GetState => {}
+        // Das Update läuft außerhalb des Zustands, siehe `control::execute`.
+        Request::GetState | Request::ExportPresets | Request::Update => {}
         &Request::SetBand { id, channel, kind, freq, gain, q, enabled } => {
             finite("freq", freq)?;
             finite("gain", gain)?;
@@ -183,11 +222,13 @@ pub fn apply(state: &mut EqState, presets: &mut Presets, request: &Request) -> R
         }
         &Request::Bypass { on } => state.bypass = on.unwrap_or(!state.bypass),
         &Request::AntiClip { on } => state.anti_clip = on.unwrap_or(!state.anti_clip),
+        &Request::AutoRaise { on } => state.auto_raise = on.unwrap_or(!state.auto_raise),
         Request::AutoGain => state.preamp = dsp::suggested_preamp(state, dsp::SAMPLE_RATE),
         &Request::CopyChannel { from } => {
             state.channels[from.other().index()] = state.channels[from.index()];
         }
-        Request::Reset => *state = EqState::default(),
+        // Wer das Anheben abgeschaltet hat, soll es durch Zurücksetzen nicht wiederbekommen.
+        Request::Reset => *state = EqState { auto_raise: state.auto_raise, ..EqState::default() },
         Request::SavePreset { name } => {
             let name = state::preset_name(name)?;
             let preset = state.preset();
@@ -200,6 +241,16 @@ pub fn apply(state: &mut EqState, presets: &mut Presets, request: &Request) -> R
         Request::DeletePreset { name } => {
             presets.remove(name.trim()).ok_or_else(|| unknown_preset(name))?;
             presets_changed = true;
+        }
+        Request::ImportPresets { presets: imported } => {
+            // Erst alles prüfen, damit ein Fehler nicht die Hälfte einspielt.
+            let imported = imported
+                .iter()
+                .map(|(name, preset)| Ok((state::preset_name(name)?, preset.clamped())))
+                .collect::<Result<Vec<_>, String>>()?;
+            for (name, preset) in imported {
+                presets_changed |= presets.insert(name, preset) != Some(preset);
+            }
         }
     }
     Ok(Changes { state: *state != before, presets: presets_changed })
@@ -347,10 +398,34 @@ mod tests {
     }
 
     #[test]
+    fn daemon_event_is_flat() {
+        let update = UpdateStatus { phase: UpdatePhase::Failed, error: Some("x".into()) };
+        let json = serde_json::to_string(&Event::Daemon { version: "0.3.0".into(), update }).unwrap();
+        assert_eq!(json, r#"{"event":"daemon","version":"0.3.0","update":"failed","error":"x"}"#);
+    }
+
+    #[test]
     fn rejects_bad_input() {
         let mut state = EqState::default();
         assert!(apply(&mut state, &set_band(NUM_BANDS)).is_err());
         assert!(apply(&mut state, &set_band_with(0, None, Some(f32::NAN))).is_err());
         assert_eq!(state, EqState::default());
+    }
+
+    #[test]
+    fn import_replaces_same_names_and_keeps_others() {
+        let mut state = EqState::default();
+        let old = state.preset();
+        let mut presets = Presets::from([("Abend".into(), old), ("Bleibt".into(), old)]);
+        let json = r#"{"cmd":"import_presets","presets":{"Abend":{"bands":[{"type":"peak","freq":50,"gain":99,"q":1,"enabled":true}],"preamp":-3}}}"#;
+        let request: Request = serde_json::from_str(json).unwrap();
+        assert!(super::apply(&mut state, &mut presets, &request).unwrap().presets);
+        assert_eq!(presets["Abend"].preamp, -3.0);
+        assert_eq!(presets["Abend"].channels[1][0].gain, MAX_GAIN_DB);
+        assert_eq!(presets["Bleibt"], old);
+
+        let bad = Request::ImportPresets { presets: Presets::from([("A".into(), old), (" ".into(), old)]) };
+        assert!(super::apply(&mut state, &mut presets, &bad).is_err());
+        assert!(!presets.contains_key("A"));
     }
 }

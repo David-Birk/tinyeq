@@ -1,64 +1,94 @@
 package com.tinyeq.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
+import com.tinyeq.AppUpdate
 import com.tinyeq.Band
 import com.tinyeq.BandType
+import com.tinyeq.BuildConfig
 import com.tinyeq.Channel
 import com.tinyeq.ChannelMode
 import com.tinyeq.Connection
@@ -73,261 +103,629 @@ import com.tinyeq.MIN_FREQ
 import com.tinyeq.MIN_Q
 import com.tinyeq.ServerEvent
 import com.tinyeq.TinyHost
+import com.tinyeq.UpdatePhase
+import com.tinyeq.coeffs
+import com.tinyeq.isNewer
 import com.tinyeq.suggestedPreamp
+import java.time.LocalDate
 import kotlin.math.exp
 import kotlin.math.ln
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
-fun EqScreen(vm: EqViewModel = viewModel()) {
+fun EqScreen(vm: EqViewModel) {
     val connection by vm.connection.collectAsStateWithLifecycle()
     val state by vm.state.collectAsStateWithLifecycle()
     val meters by vm.meters.collectAsStateWithLifecycle()
     val clipping by vm.clipping.collectAsStateWithLifecycle()
     val selected by vm.selected.collectAsStateWithLifecycle()
-    val discovered by vm.discovered.collectAsStateWithLifecycle()
+    val hosts by vm.hosts.collectAsStateWithLifecycle()
+    val currentHost by vm.currentHost.collectAsStateWithLifecycle()
+    val pendingImport by vm.pendingImport.collectAsStateWithLifecycle()
     val presets by vm.presets.collectAsStateWithLifecycle()
     val activePreset by vm.activePreset.collectAsStateWithLifecycle()
     val mode by vm.mode.collectAsStateWithLifecycle()
+    val appUpdate by vm.appUpdate.collectAsStateWithLifecycle()
+    val daemon by vm.daemon.collectAsStateWithLifecycle()
+    var showUpdate by rememberSaveable { mutableStateOf(false) }
+    val latest = appUpdate.latest
+    val appOutdated = latest != null && isNewer(latest, BuildConfig.VERSION_NAME)
+    // Verbunden, aber ohne Versionsangabe: Daemon von vor 0.3.0.
+    val daemonOutdated = latest != null && connection is Connection.Connected && state != null &&
+        daemon.let { it == null || isNewer(latest, it.version) }
     var showConnect by remember { mutableStateOf(false) }
-    var showSavePreset by remember { mutableStateOf(false) }
-    var presetToDelete by remember { mutableStateOf<String?>(null) }
+    var showPresets by remember { mutableStateOf(false) }
+    // Das zuletzt eingestellte Preset; weicht der Zustand davon ab, lässt es sich direkt aktualisieren.
+    var lastPreset by rememberSaveable(currentHost?.name) { mutableStateOf<String?>(null) }
+    LaunchedEffect(activePreset) { activePreset?.let { lastPreset = it } }
+    val editedPreset = lastPreset.takeIf { activePreset == null && it in presets }
     val snackbar = remember { SnackbarHostState() }
 
     LaunchedEffect(Unit) {
         vm.messages.collect { snackbar.showSnackbar(it) }
     }
 
-    Scaffold(
-        snackbarHost = { SnackbarHost(snackbar) },
-        containerColor = MaterialTheme.colorScheme.background,
-    ) { insets ->
-        Column(
-            Modifier
-                .fillMaxSize()
-                .padding(insets)
-                .padding(horizontal = 12.dp),
-        ) {
-            TopBar(connection, hasState = state != null, onConnect = { showConnect = true }, onReset = vm::reset)
-
-            val s = state
-            if (s == null) {
-                Waiting(connection, Modifier.weight(1f)) { showConnect = true }
-            } else {
-                val bands = s.bands(mode.shown)
-                val index = selected.coerceIn(0, bands.lastIndex)
-                PresetStrip(
-                    presets = presets,
-                    active = activePreset,
-                    onLoad = vm::loadPreset,
-                    onOverwrite = vm::savePreset,
-                    onDelete = { presetToDelete = it },
-                    onSaveNew = { showSavePreset = true },
-                )
-                ChannelRow(
-                    mode = mode,
-                    linked = s.linked,
-                    onMode = vm::setMode,
-                    onCopy = vm::copyChannel,
-                )
-                EqCurve(
-                    bands = bands,
-                    bypass = s.bypass,
-                    // Bei getrennten Kanälen den anderen zum Vergleich mitzeichnen.
-                    otherBands = if (s.linked) null else s.bands(mode.shown.other),
-                    selected = index,
-                    onSelect = vm::select,
-                    onDragStart = vm::startDrag,
-                    onDrag = vm::dragBand,
-                    onQ = vm::setQ,
-                    onDragEnd = vm::endDrag,
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                )
-                LevelMeter(meters, clipping, s.antiClip, vm::toggleAntiClip)
-                BandChips(bands, index, vm::select)
-                BandPanel(
-                    index = index,
-                    band = bands[index],
-                    onEdit = { vm.editBand(index, it) },
-                    onCommit = { vm.commitBand(index, it) },
-                    onFinished = vm::endDrag,
-                )
-                PreampRow(
-                    state = s,
-                    onPreamp = vm::setPreamp,
-                    onPreampFinished = vm::endPreamp,
-                    onAutoGain = vm::autoGain,
-                    onBypass = vm::toggleBypass,
-                )
-            }
+    val saveBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        uri?.let(vm::writeBackup)
+    }
+    // Dateimanager kennen den Typ von .json oft nicht, geprüft wird der Inhalt.
+    val openBackup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let(vm::readBackup)
+    }
+    LaunchedEffect(Unit) {
+        vm.backupReady.collect {
+            saveBackup.launch("tinyeq-presets-${vm.currentHost.value?.name.orEmpty()}-${LocalDate.now()}.json")
         }
     }
 
+    // Ohne Tastatur: Die gehört zum Preset-Blatt, die Seite dahinter soll stehen bleiben.
+    val insets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+    Box(Modifier.fillMaxSize().scene()) {
+        BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(insets).padding(horizontal = 12.dp)) {
+            // Auf niedrigen Displays (Querformat, kleine Handys) scrollen statt die Kurve zu quetschen.
+            val low = maxHeight < 700.dp
+            Column(
+                if (low) Modifier.verticalScroll(rememberScrollState()) else Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                val curveSize = if (low) Modifier.height(240.dp) else Modifier.weight(1f)
+                TopBar(
+                    connection = connection,
+                    hosts = hosts,
+                    current = currentHost,
+                    state = state,
+                    onHost = vm::connect,
+                    onManageHosts = { showConnect = true },
+                    onBypass = vm::toggleBypass,
+                    onAutoRaise = vm::toggleAutoRaise,
+                    onReset = vm::reset,
+                )
+
+                if (appOutdated || daemonOutdated) {
+                    GlassButton(
+                        "Update auf $latest verfügbar",
+                        { showUpdate = true },
+                        Modifier.fillMaxWidth(),
+                        active = true,
+                    )
+                }
+
+                val s = state
+                if (s == null) {
+                    Waiting(connection, curveSize) { showConnect = true }
+                } else {
+                    val bands = s.bands(mode.shown)
+                    val index = selected.coerceIn(0, bands.lastIndex)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PresetMenu(
+                            presets = presets,
+                            active = activePreset,
+                            edited = editedPreset,
+                            onLoad = vm::loadPreset,
+                            onManage = { showPresets = true },
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (activePreset == null) GlassButton("Sichern", { showPresets = true }, Modifier.height(44.dp), active = true)
+                        ChannelMenu(mode, s.linked, vm::setMode, vm::copyChannel)
+                    }
+                    GlassCard(curveSize, PaddingValues(10.dp)) {
+                        if (mode == ChannelMode.BOTH && !s.linked) {
+                            Text(
+                                "L und R sind verschieden. Änderungen setzen das Band auf beiden gleich. Angezeigt: L.",
+                                Modifier.padding(horizontal = 4.dp),
+                                color = Muted,
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
+                        EqCurve(
+                            bands = bands,
+                            bypass = s.bypass,
+                            // Bei getrennten Kanälen den anderen zum Vergleich mitzeichnen.
+                            otherBands = if (s.linked) null else s.bands(mode.shown.other),
+                            selected = index,
+                            onSelect = vm::select,
+                            onDragStart = vm::startDrag,
+                            onDrag = vm::dragBand,
+                            onQ = vm::setQ,
+                            onDragEnd = vm::endDrag,
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                        )
+                        LevelMeter(meters, clipping)
+                    }
+                    BandPanel(
+                        band = bands[index],
+                        index = index,
+                        onEdit = { vm.editBand(index, it) },
+                        onCommit = { vm.commitBand(index, it) },
+                        onFinished = vm::endDrag,
+                    )
+                    OutputPanel(
+                        state = s,
+                        onPreamp = vm::setPreamp,
+                        onPreampFinished = vm::endPreamp,
+                        onAutoGain = vm::autoGain,
+                        onAntiClip = vm::toggleAntiClip,
+                    )
+                    Spacer(Modifier.height(0.dp))
+                }
+            }
+        }
+        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).windowInsetsPadding(insets))
+    }
+
     if (showConnect) {
-        ConnectDialog(
-            found = discovered,
-            onConnect = { host, port ->
-                vm.connect(host, port)
+        HostsDialog(
+            hosts = hosts,
+            onConnect = {
+                vm.connect(it)
                 showConnect = false
             },
+            onRemove = vm::removeHost,
             onDismiss = { showConnect = false },
         )
     }
 
-    if (showSavePreset) {
-        SavePresetDialog(
-            existing = presets,
-            onSave = {
-                vm.savePreset(it)
-                showSavePreset = false
-            },
-            onDismiss = { showSavePreset = false },
+    if (showUpdate && latest != null) {
+        UpdateSheet(
+            latest = latest,
+            app = appUpdate,
+            appOutdated = appOutdated,
+            daemon = daemon,
+            daemonOutdated = daemonOutdated,
+            connected = connection is Connection.Connected,
+            playing = (meters?.peakDb?.maxOrNull() ?: -120f) > -70f,
+            onApp = vm::updateApp,
+            onDaemon = vm::updateDaemon,
+            onDismiss = { showUpdate = false },
         )
     }
 
-    presetToDelete?.let { name ->
-        AlertDialog(
-            onDismissRequest = { presetToDelete = null },
-            title = { Text("Preset löschen?") },
-            text = { Text("„$name“ wird auf dem Tiny gelöscht.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    vm.deletePreset(name)
-                    presetToDelete = null
-                }) { Text("Löschen") }
+    if (showPresets) {
+        PresetSheet(
+            presets = presets,
+            active = activePreset,
+            edited = editedPreset,
+            onLoad = vm::loadPreset,
+            onSave = vm::savePreset,
+            onDelete = vm::deletePreset,
+            onExport = {
+                showPresets = false
+                vm.exportPresets()
             },
-            dismissButton = { TextButton(onClick = { presetToDelete = null }) { Text("Abbrechen") } },
+            onImport = {
+                showPresets = false
+                openBackup.launch(arrayOf("*/*"))
+            },
+            onDismiss = { showPresets = false },
         )
     }
+
+    pendingImport?.let { ImportDialog(it.keys, presets, vm::finishImport) }
 }
 
+/** [state] ist null, solange noch nichts vom Rechner da ist. */
 @Composable
-private fun TopBar(connection: Connection, hasState: Boolean, onConnect: () -> Unit, onReset: () -> Unit) {
+private fun TopBar(
+    connection: Connection,
+    hosts: List<TinyHost>,
+    current: TinyHost?,
+    state: EqState?,
+    onHost: (TinyHost) -> Unit,
+    onManageHosts: () -> Unit,
+    onBypass: () -> Unit,
+    onAutoRaise: () -> Unit,
+    onReset: () -> Unit,
+) {
     val (label, color) = when (connection) {
-        is Connection.Connected -> connection.target to Color(0xFF66BB6A)
-        is Connection.Connecting -> "Verbinde …" to Color(0xFFFFCA28)
-        Connection.Disconnected -> "Nicht verbunden" to Color(0xFF6B757E)
+        is Connection.Connected -> (current?.name ?: connection.target) to Color(0xFF30D158)
+        is Connection.Connecting -> "Verbinde mit ${current?.name ?: connection.target} …" to Color(0xFFFFD426)
+        Connection.Disconnected -> "Nicht verbunden" to Muted
     }
     Row(
-        Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        Modifier.fillMaxWidth().padding(top = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("TinyEQ", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.weight(1f))
-        AssistChip(
-            onClick = onConnect,
-            label = { Text(label, maxLines = 1) },
-            leadingIcon = { Box(Modifier.size(8.dp).background(color, CircleShape)) },
-        )
-        TextButton(onClick = onReset, enabled = hasState) { Text("Reset") }
-    }
-}
-
-/** Tippen lädt, lange drücken öffnet Überschreiben/Löschen. */
-@Composable
-private fun PresetStrip(
-    presets: List<String>,
-    active: String?,
-    onLoad: (String) -> Unit,
-    onOverwrite: (String) -> Unit,
-    onDelete: (String) -> Unit,
-    onSaveNew: () -> Unit,
-) {
-    Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        for (name in presets) {
-            PresetChip(
-                name = name,
-                active = name == active,
-                onLoad = { onLoad(name) },
-                onOverwrite = { onOverwrite(name) },
-                onDelete = { onDelete(name) },
-            )
-        }
-        AssistChip(onClick = onSaveNew, label = { Text("+ Speichern") })
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun PresetChip(
-    name: String,
-    active: Boolean,
-    onLoad: () -> Unit,
-    onOverwrite: () -> Unit,
-    onDelete: () -> Unit,
-) {
-    var menu by remember { mutableStateOf(false) }
-    val primary = MaterialTheme.colorScheme.primary
-    val shape = RoundedCornerShape(8.dp)
-    Box {
-        Box(
-            Modifier
-                .height(32.dp)
-                .background(if (active) primary else Color.Transparent, shape)
-                .border(1.dp, if (active) primary else MaterialTheme.colorScheme.onSurfaceVariant, shape)
-                .combinedClickable(onClick = onLoad, onLongClick = { menu = true })
-                .padding(horizontal = 12.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                name,
-                color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                style = MaterialTheme.typography.labelLarge,
-                maxLines = 1,
-            )
-        }
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            DropdownMenuItem(
-                text = { Text("Mit aktuellen Werten überschreiben") },
-                onClick = {
-                    menu = false
-                    onOverwrite()
-                },
-            )
-            DropdownMenuItem(
-                text = { Text("Löschen") },
-                onClick = {
-                    menu = false
-                    onDelete()
-                },
-            )
-        }
-    }
-}
-
-@Composable
-private fun SavePresetDialog(existing: List<String>, onSave: (String) -> Unit, onDismiss: () -> Unit) {
-    var name by remember { mutableStateOf("") }
-    val trimmed = name.trim()
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Preset speichern") },
-        text = {
-            Column {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { if (it.length <= MAX_PRESET_NAME) name = it },
-                    label = { Text("Name") },
-                    singleLine = true,
-                )
-                if (trimmed in existing) {
-                    Spacer(Modifier.height(8.dp))
+        // Titel und Verbindung zusammen öffnen die Liste der Rechner.
+        var open by remember { mutableStateOf(false) }
+        Box(Modifier.weight(1f)) {
+            Column(
+                Modifier
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(onClickLabel = "Rechner wählen", role = Role.DropdownList) { open = true }
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+            ) {
+                Text("TinyEQ", color = Ink, fontSize = 28.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(7.dp).background(color, CircleShape))
                     Text(
-                        "Überschreibt das vorhandene Preset „$trimmed“.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        label,
+                        color = Muted,
                         style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
+                    Text("▾", color = Muted, style = MaterialTheme.typography.bodySmall)
                 }
             }
+            GlassMenu(open, { open = false }) { close ->
+                for (host in hosts) {
+                    ChoiceItem(host.name, selected = host == current) {
+                        close()
+                        onHost(host)
+                    }
+                }
+                if (hosts.isNotEmpty()) HorizontalDivider(color = GridColor)
+                ChoiceItem("Rechner hinzufügen & verwalten …") {
+                    close()
+                    onManageHosts()
+                }
+            }
+        }
+        if (state != null) {
+            GlassButton("Bypass", onBypass, Modifier.semantics { selected = state.bypass }, active = state.bypass)
+            DotsMenu("Mehr") { close ->
+                if (state.autoRaise != null) {
+                    // Bleibt offen, damit man den neuen Stand sieht.
+                    ChoiceItem(
+                        if (state.antiClip) "Auto-Lauter" else "Auto-Lauter (braucht Anti-Clip)",
+                        selected = state.autoRaise,
+                        onClick = onAutoRaise,
+                    )
+                    HorizontalDivider(color = GridColor)
+                }
+                DropdownMenuItem(
+                    text = { Text("Alles zurücksetzen", color = ClipColor) },
+                    onClick = {
+                        close()
+                        onReset()
+                    },
+                )
+            }
+        }
+    }
+}
+
+/** Zeigt das eingestellte Preset; ein blauer Punkt heißt: seitdem geändert. */
+@Composable
+private fun PresetMenu(
+    presets: List<String>,
+    active: String?,
+    edited: String?,
+    onLoad: (String) -> Unit,
+    onManage: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    GlassDropdown(
+        label = active ?: edited ?: "Preset wählen",
+        description = "Preset" + if (edited != null) ", geändert" else "",
+        dot = edited != null,
+        fill = true,
+        modifier = modifier,
+    ) { close ->
+        for (name in presets) {
+            ChoiceItem(name, selected = name == active) {
+                close()
+                onLoad(name)
+            }
+        }
+        if (presets.isNotEmpty()) HorizontalDivider(color = GridColor)
+        ChoiceItem("Sichern & verwalten …") {
+            close()
+            onManage()
+        }
+    }
+}
+
+/**
+ * Welcher Kanal bearbeitet wird. Bei „L + R“ gehen Änderungen an beide Kanäle;
+ * sind die Kanäle verschieden, überschreibt eine Änderung dort das Band auf beiden Seiten.
+ */
+@Composable
+private fun ChannelMenu(
+    mode: ChannelMode,
+    linked: Boolean,
+    onMode: (ChannelMode) -> Unit,
+    onCopy: (Channel) -> Unit,
+) {
+    GlassDropdown(label = mode.label, description = "Kanal") { close ->
+        for (m in ChannelMode.entries) {
+            ChoiceItem(m.label, selected = m == mode) {
+                close()
+                onMode(m)
+            }
+        }
+        val from = mode.channel
+        if (from != null && !linked) {
+            HorizontalDivider(color = GridColor)
+            ChoiceItem("${from.label} → ${from.other.label} kopieren") {
+                close()
+                onCopy(from)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChoiceItem(text: String, selected: Boolean = false, onClick: () -> Unit) {
+    DropdownMenuItem(
+        text = {
+            Text(
+                text,
+                color = if (selected) AccentLight else Ink,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         },
-        confirmButton = {
-            TextButton(enabled = trimmed.isNotEmpty(), onClick = { onSave(trimmed) }) { Text("Speichern") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Abbrechen") } },
+        onClick = onClick,
+        modifier = Modifier.semantics { this.selected = selected },
+        trailingIcon = if (selected) ({ Text("✓", color = AccentLight) }) else null,
     )
+}
+
+/** Updates für App und Daemon, einzeln auszulösen. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun UpdateSheet(
+    latest: String,
+    app: AppUpdate,
+    appOutdated: Boolean,
+    daemon: ServerEvent.Daemon?,
+    daemonOutdated: Boolean,
+    connected: Boolean,
+    playing: Boolean,
+    onApp: () -> Unit,
+    onDaemon: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val busy = daemon?.update == UpdatePhase.RUNNING || daemon?.update == UpdatePhase.RESTARTING
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = Ink,
+    ) {
+        Column(
+            Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("Update auf $latest", color = Ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            UpdateCard(
+                title = "Rechner",
+                detail = when {
+                    !connected -> "Nicht verbunden"
+                    daemon == null -> "Version zu alt für Updates aus der App. Einmal von Hand aktualisieren."
+                    daemonOutdated -> "Installiert: ${daemon.version}"
+                    else -> "${daemon.version} ist aktuell"
+                },
+                error = daemon?.error,
+                warning = if (daemon != null && daemonOutdated) {
+                    (if (playing) "Es läuft gerade Musik. " else "") +
+                        "Beim Neustart setzt der Ton kurz aus. Wiedergabe anhalten und Verstärker ausschalten."
+                } else {
+                    null
+                },
+                button = if (busy) "Läuft …" else "Installieren",
+                enabled = connected && daemon != null && daemonOutdated && !busy,
+                onClick = onDaemon,
+            )
+            UpdateCard(
+                title = "App",
+                detail = "Installiert: ${BuildConfig.VERSION_NAME}" + if (appOutdated) "" else ", aktuell",
+                error = app.error,
+                warning = null,
+                button = app.progress?.let { "%.0f %%".format(it * 100) } ?: "Installieren",
+                enabled = appOutdated && app.progress == null,
+                onClick = onApp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun UpdateCard(
+    title: String,
+    detail: String,
+    error: String?,
+    warning: String?,
+    button: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    GlassCard {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(title, color = Ink, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(detail, color = Muted, style = MaterialTheme.typography.bodyMedium)
+            }
+            GlassButton(button, onClick, active = enabled, enabled = enabled)
+        }
+        for ((text, color) in listOf(warning to Color(0xFFFFD426), error to ClipColor)) {
+            if (text != null) {
+                Text(text, Modifier.padding(top = 8.dp), color = color, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+/** Alle Presets: neu speichern, laden, ersetzen, löschen. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PresetSheet(
+    presets: List<String>,
+    active: String?,
+    edited: String?,
+    onLoad: (String) -> Unit,
+    onSave: (String) -> Unit,
+    onDelete: (String) -> Unit,
+    onExport: () -> Unit,
+    onImport: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    fun close() {
+        scope.launch { sheet.hide() }.invokeOnCompletion { onDismiss() }
+    }
+    var name by rememberSaveable { mutableStateOf("") }
+    /** Rückfrage in der Zeile: Name und ob gelöscht (sonst ersetzt) wird. */
+    var confirm by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+    val trimmed = name.trim()
+    fun saveNew() {
+        // Einen vorhandenen Namen nicht still überschreiben, sondern unten in der Zeile nachfragen.
+        if (trimmed in presets) {
+            confirm = trimmed to false
+        } else if (trimmed.isNotEmpty()) {
+            onSave(trimmed)
+            close()
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheet,
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = Ink,
+    ) {
+        Column(
+            Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("Presets", color = Ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            if (edited != null) {
+                GlassButton(
+                    "„$edited“ aktualisieren",
+                    onClick = {
+                        onSave(edited)
+                        close()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    active = true,
+                )
+            }
+            Row(
+                Modifier.fillMaxWidth().glass(CircleShape).padding(start = 18.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                BasicTextField(
+                    value = name,
+                    onValueChange = { if (it.length <= MAX_PRESET_NAME) name = it },
+                    modifier = Modifier.weight(1f).semantics { contentDescription = "Name für neues Preset" },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = Ink),
+                    cursorBrush = SolidColor(AccentLight),
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Sentences,
+                        imeAction = ImeAction.Done,
+                    ),
+                    keyboardActions = KeyboardActions(onDone = { saveNew() }),
+                    decorationBox = { field ->
+                        if (name.isEmpty()) {
+                            Text("Als neues Preset …", color = Muted, style = MaterialTheme.typography.bodyLarge)
+                        }
+                        field()
+                    },
+                )
+                GlassButton("Sichern", ::saveNew, active = trimmed.isNotEmpty(), enabled = trimmed.isNotEmpty())
+            }
+            if (presets.isNotEmpty()) {
+                GlassCard(Modifier.weight(1f, fill = false), PaddingValues(vertical = 4.dp)) {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        for (preset in presets) {
+                            val asked = confirm?.takeIf { it.first == preset }
+                            PresetRow(
+                                name = preset,
+                                active = preset == active,
+                                deleting = asked?.second,
+                                onLoad = {
+                                    onLoad(preset)
+                                    close()
+                                },
+                                onAsk = { delete -> confirm = preset to delete },
+                                onCancel = { confirm = null },
+                                onConfirm = {
+                                    confirm = null
+                                    if (asked?.second == true) {
+                                        onDelete(preset)
+                                    } else {
+                                        onSave(preset)
+                                        close()
+                                    }
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GlassButton("Exportieren …", onExport, Modifier.weight(1f), enabled = presets.isNotEmpty())
+                GlassButton("Importieren …", onImport, Modifier.weight(1f))
+            }
+            Text(
+                "Die Presets liegen auf dem Rechner, nicht in der App. Exportieren sichert sie zusätzlich als Datei.",
+                color = Muted,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+    }
+}
+
+/** Zeigt vor dem Einspielen, welche Presets dabei ersetzt werden. */
+@Composable
+private fun ImportDialog(names: Set<String>, existing: List<String>, onFinish: (Boolean) -> Unit) {
+    val replaced = existing.filter { it in names }
+    AlertDialog(
+        onDismissRequest = { onFinish(false) },
+        title = { Text("${names.size} Presets importieren?") },
+        text = {
+            Text(if (replaced.isEmpty()) names.joinToString() else "Wird ersetzt: " + replaced.joinToString())
+        },
+        confirmButton = { TextButton(onClick = { onFinish(true) }) { Text("Importieren") } },
+        dismissButton = { TextButton(onClick = { onFinish(false) }) { Text("Abbrechen") } },
+    )
+}
+
+/** [deleting]: null = normal, sonst Rückfrage zum Löschen (true) oder Ersetzen (false). */
+@Composable
+private fun PresetRow(
+    name: String,
+    active: Boolean,
+    deleting: Boolean?,
+    onLoad: () -> Unit,
+    onAsk: (delete: Boolean) -> Unit,
+    onCancel: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(enabled = deleting == null, onClickLabel = "Laden", onClick = onLoad)
+            .semantics { selected = active }
+            .heightIn(min = 52.dp)
+            .padding(start = 18.dp, end = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            name,
+            Modifier.weight(1f),
+            color = if (active) AccentLight else Ink,
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (deleting == null) {
+            if (!active) TextButton(onClick = { onAsk(false) }) { Text("Ersetzen", color = Muted) }
+            TextButton(onClick = { onAsk(true) }) { Text("Löschen", color = Muted) }
+        } else {
+            TextButton(onClick = onCancel) { Text("Abbrechen", color = Muted) }
+            TextButton(onClick = onConfirm) {
+                Text(if (deleting) "Wirklich löschen" else "Wirklich ersetzen", color = ClipColor)
+            }
+        }
+    }
 }
 
 @Composable
@@ -344,49 +742,101 @@ private fun Waiting(connection: Connection, modifier: Modifier, onConnect: () ->
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(16.dp))
-        Button(onClick = onConnect) { Text("Verbinden …") }
+        GlassButton("Verbinden …", onConnect, active = true)
     }
 }
 
+private const val METER_MIN_DB = -60f
+private val METER_LABELS = listOf(-48, -36, -24, -12, 0)
+
 @Composable
-private fun LevelMeter(
-    meters: ServerEvent.Meters?,
-    clipping: Boolean,
-    antiClip: Boolean,
-    onAntiClip: () -> Unit,
-) {
+private fun LevelMeter(meters: ServerEvent.Meters?, clipping: Boolean) {
     Row(
-        Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            for (ch in 0..1) MeterBar(meters?.peakDb?.getOrNull(ch) ?: -120f)
+        Column(Modifier.weight(1f)) {
+            for (ch in Channel.entries) {
+                val db = meters?.peakDb?.getOrNull(ch.index) ?: -120f
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(ch.label, Modifier.width(10.dp), color = Muted, style = MeterStyle)
+                    MeterBar(db, Modifier.weight(1f))
+                    Text(
+                        formatPeak(readablePeak(db)),
+                        Modifier.width(METER_VALUE_WIDTH),
+                        color = Ink,
+                        textAlign = TextAlign.End,
+                        style = MeterStyle,
+                        maxLines = 1,
+                    )
+                }
+            }
+            MeterScale(Modifier.fillMaxWidth().padding(start = 18.dp, end = METER_VALUE_WIDTH + 8.dp).height(12.dp))
         }
-        Spacer(Modifier.width(10.dp))
-        Box(
+        Text(
+            "Clip",
             Modifier
-                .size(10.dp)
-                .background(if (clipping) ClipColor else ClipColor.copy(alpha = 0.15f), CircleShape),
+                .background(if (clipping) ClipColor else Color(0x1FFFFFFF), CircleShape)
+                .padding(horizontal = 8.dp, vertical = 2.dp),
+            style = MaterialTheme.typography.labelSmall,
+            color = if (clipping) Color.White else Muted,
         )
-        Spacer(Modifier.width(4.dp))
-        Text("CLIP", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.width(10.dp))
-        FilterChip(selected = antiClip, onClick = onAntiClip, label = { Text("Anti-Clip") })
+    }
+}
+
+private val METER_VALUE_WIDTH = 58.dp
+
+// Gleich breite Ziffern, damit beim Messen nichts zappelt.
+private val MeterStyle = TextStyle(fontSize = 11.sp, lineHeight = 15.sp, fontFeatureSettings = "tnum")
+
+/** Lautester Wert der letzten halben Sekunde; 20 Werte pro Sekunde könnte niemand lesen. */
+@Composable
+private fun readablePeak(db: Float): Float {
+    val latest by rememberUpdatedState(db)
+    var shown by remember { mutableFloatStateOf(db) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            var peak = latest
+            repeat(10) {
+                delay(50)
+                peak = maxOf(peak, latest)
+            }
+            shown = peak
+        }
+    }
+    return shown
+}
+
+private fun formatPeak(db: Float) = if (db <= METER_MIN_DB) "−∞ dB" else "%.1f dB".format(db)
+
+@Composable
+private fun MeterScale(modifier: Modifier) {
+    val measurer = rememberTextMeasurer()
+    Canvas(modifier) {
+        for (db in METER_LABELS) {
+            val text = measurer.measure(db.toString(), TextStyle(color = LabelColor, fontSize = 9.sp, lineHeight = 11.sp))
+            val x = size.width * (db - METER_MIN_DB) / -METER_MIN_DB - text.size.width / 2f
+            drawText(text, topLeft = Offset(x, 0f))
+        }
     }
 }
 
 @Composable
-private fun MeterBar(db: Float) {
-    val level by animateFloatAsState(((db + 60f) / 60f).coerceIn(0f, 1f), tween(80), label = "level")
-    val track = MaterialTheme.colorScheme.surfaceVariant
-    Canvas(Modifier.fillMaxWidth().height(5.dp)) {
+private fun MeterBar(db: Float, modifier: Modifier = Modifier) {
+    val level by animateFloatAsState(((db - METER_MIN_DB) / -METER_MIN_DB).coerceIn(0f, 1f), tween(80), label = "level")
+    val track = Color(0x24FFFFFF)
+    Canvas(modifier.height(6.dp)) {
         val radius = CornerRadius(size.height / 2)
         drawRoundRect(track, cornerRadius = radius)
         drawRoundRect(
+            // Feste Skala: Die Farbe gehört zum Pegel, nicht zur Balkenlänge.
             Brush.horizontalGradient(
-                0f to Color(0xFF66BB6A),
-                0.75f to Color(0xFFFFCA28),
+                0f to Accent,
+                0.7f to AccentLight,
+                0.88f to Color(0xFFFFD426),
                 1f to ClipColor,
+                endX = size.width,
             ),
             size = Size(size.width * level, size.height),
             cornerRadius = radius,
@@ -394,114 +844,49 @@ private fun MeterBar(db: Float) {
     }
 }
 
-/**
- * Auswahl, welcher Kanal bearbeitet wird. Bei „L + R“ gehen Änderungen an beide Kanäle;
- * sind die Kanäle verschieden, überschreibt eine Änderung dort das Band auf beiden Seiten.
- */
-@Composable
-private fun ChannelRow(
-    mode: ChannelMode,
-    linked: Boolean,
-    onMode: (ChannelMode) -> Unit,
-    onCopy: (Channel) -> Unit,
-) {
-    Column(Modifier.fillMaxWidth()) {
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            for (m in ChannelMode.entries) {
-                FilterChip(
-                    selected = mode == m,
-                    onClick = { onMode(m) },
-                    label = { Text(m.label) },
-                )
-            }
-            val channel = mode.channel
-            if (channel != null) {
-                TextButton(onClick = { onCopy(channel) }, enabled = !linked) {
-                    Text("${channel.label} → ${channel.other.label} kopieren")
-                }
-            }
-        }
-        if (mode == ChannelMode.BOTH && !linked) {
-            Text(
-                "L und R sind verschieden – Änderungen hier setzen das Band auf beiden Kanälen gleich. Angezeigt: L.",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 4.dp),
-            )
-        }
-    }
-}
-
-@Composable
-private fun BandChips(bands: List<Band>, selected: Int, onSelect: (Int) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        bands.forEachIndexed { i, band ->
-            val color = bandColor(i).copy(alpha = if (band.enabled) 1f else 0.35f)
-            Box(
-                Modifier
-                    .size(32.dp)
-                    .background(if (i == selected) color else color.copy(alpha = 0.18f), CircleShape)
-                    .border(1.dp, color, CircleShape)
-                    .clickable { onSelect(i) },
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    "${i + 1}",
-                    color = if (i == selected) Color.Black else color,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
-        }
-    }
-}
-
 @Composable
 private fun BandPanel(
-    index: Int,
     band: Band,
+    index: Int,
     onEdit: (Band) -> Unit,
     onCommit: (Band) -> Unit,
     onFinished: () -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+    val color = bandColor(index)
+    GlassCard(padding = PaddingValues(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            // Dieselbe Farbe wie der Punkt in der Kurve.
+            Box(Modifier.size(12.dp).background(color, CircleShape))
             Text(
                 "Band ${index + 1}",
-                color = bandColor(index),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
+                Modifier.weight(1f),
+                color = Ink,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
             )
-            Spacer(Modifier.weight(1f))
-            Text("An", style = MaterialTheme.typography.labelLarge)
-            Spacer(Modifier.width(8.dp))
-            Switch(checked = band.enabled, onCheckedChange = { onCommit(band.copy(enabled = it)) })
+            GlassSwitch(band.enabled, { onCommit(band.copy(enabled = it)) }, "Band ${index + 1} an", color)
         }
-        Row(
-            Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            for (type in BandType.entries) {
-                FilterChip(
-                    selected = band.type == type,
-                    onClick = { onCommit(band.copy(type = type)) },
-                    label = { Text(type.label) },
-                )
+        Segmented(
+            BandType.entries,
+            band.type,
+            { onCommit(band.copy(type = it)) },
+            Modifier.fillMaxWidth(),
+            height = 50.dp,
+            radius = 16.dp,
+        ) { type, tint ->
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                FilterGlyph(type, if (type == band.type) color else tint)
+                Text(type.label, color = tint, fontSize = 10.sp, lineHeight = 13.sp, letterSpacing = 0.sp, maxLines = 1)
             }
         }
+        Spacer(Modifier.height(4.dp))
         ParamSlider(
             label = "Frequenz",
             value = formatFreq(band.freq),
             position = logPosition(band.freq, MIN_FREQ, MAX_FREQ),
             onPosition = { onEdit(band.copy(freq = logValue(it, MIN_FREQ, MAX_FREQ))) },
             onFinished = onFinished,
+            color = color,
         )
         ParamSlider(
             label = "Gain",
@@ -509,6 +894,8 @@ private fun BandPanel(
             position = (band.gain + GAIN_RANGE) / (2 * GAIN_RANGE),
             onPosition = { onEdit(band.copy(gain = it * 2 * GAIN_RANGE - GAIN_RANGE)) },
             onFinished = onFinished,
+            color = color,
+            origin = 0.5f,
             enabled = band.type.hasGain,
         )
         ParamSlider(
@@ -517,7 +904,26 @@ private fun BandPanel(
             position = logPosition(band.q, MIN_Q, MAX_Q),
             onPosition = { onEdit(band.copy(q = logValue(it, MIN_Q, MAX_Q))) },
             onFinished = onFinished,
+            color = color,
         )
+    }
+}
+
+/** Kleine Kurve des Filtertyps, gerechnet mit denselben Formeln wie die große. */
+@Composable
+private fun FilterGlyph(type: BandType, color: Color) {
+    val coeffs = remember(type) { Band(type, 640f, 12f, 0.9f, true).coeffs() }
+    Canvas(Modifier.size(24.dp, 16.dp)) {
+        val path = Path()
+        for (i in 0..24) {
+            val db = coeffs.magnitudeDb(logValue(i / 24f, MIN_FREQ, MAX_FREQ).toDouble()).toFloat()
+            // Shelves und Peak heben an und liegen tiefer, die anderen fallen von oben ab.
+            val top = if (type.hasGain) 12f else 3f
+            val y = ((top - db) / 15f).coerceIn(0.05f, 0.95f) * size.height
+            val x = size.width * i / 24
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        drawPath(path, color, style = Stroke(1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }
 
@@ -528,83 +934,102 @@ private fun ParamSlider(
     position: Float,
     onPosition: (Float) -> Unit,
     onFinished: () -> Unit,
+    modifier: Modifier = Modifier,
+    color: Color = AccentLight,
+    range: ClosedFloatingPointRange<Float> = 0f..1f,
+    origin: Float = 0f,
     enabled: Boolean = true,
 ) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.width(72.dp), style = MaterialTheme.typography.bodyMedium)
-        Slider(
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.width(68.dp), color = Muted, style = MaterialTheme.typography.bodyMedium)
+        GlassSlider(
             value = position,
             onValueChange = onPosition,
-            onValueChangeFinished = onFinished,
-            enabled = enabled,
+            onFinished = onFinished,
+            label = label,
             modifier = Modifier.weight(1f),
+            range = range,
+            origin = origin,
+            color = color,
+            enabled = enabled,
         )
         Text(
             value,
-            Modifier.width(80.dp),
+            Modifier.width(76.dp),
+            color = Ink,
             textAlign = TextAlign.End,
-            style = MaterialTheme.typography.bodyMedium,
+            // Gleich breite Ziffern, damit beim Ziehen nichts zappelt.
+            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
         )
     }
 }
 
 @Composable
-private fun PreampRow(
+private fun OutputPanel(
     state: EqState,
     onPreamp: (Float) -> Unit,
     onPreampFinished: () -> Unit,
     onAutoGain: () -> Unit,
-    onBypass: () -> Unit,
+    onAntiClip: () -> Unit,
 ) {
     val suggested = remember(state.channels) { state.suggestedPreamp() }
-    Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Preamp", Modifier.width(72.dp), style = MaterialTheme.typography.bodyMedium)
-            Slider(
-                value = state.preamp,
-                onValueChange = onPreamp,
-                onValueChangeFinished = onPreampFinished,
-                valueRange = -GAIN_RANGE..GAIN_RANGE,
+    GlassCard(padding = PaddingValues(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            ParamSlider(
+                label = "Preamp",
+                value = "%+.1f dB".format(state.preamp),
+                position = state.preamp,
+                onPosition = onPreamp,
+                onFinished = onPreampFinished,
                 modifier = Modifier.weight(1f),
+                range = -GAIN_RANGE..GAIN_RANGE,
+                origin = 0.5f,
             )
-            Text(
-                "%+.1f dB".format(state.preamp),
-                Modifier.width(80.dp),
-                textAlign = TextAlign.End,
-                style = MaterialTheme.typography.bodyMedium,
-            )
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = onAutoGain, modifier = Modifier.weight(1f)) {
-                Text("Auto-Gain %+.1f dB".format(suggested))
-            }
-            if (state.bypass) {
-                Button(onClick = onBypass, modifier = Modifier.weight(1f)) { Text("Bypass an") }
-            } else {
-                OutlinedButton(onClick = onBypass, modifier = Modifier.weight(1f)) { Text("Bypass") }
+            DotsMenu("Preamp-Optionen") { close ->
+                ChoiceItem("Auto-Gain (%+.1f dB)".format(suggested)) {
+                    close()
+                    onAutoGain()
+                }
+                // Bleibt offen, damit man den neuen Stand sieht.
+                ChoiceItem("Anti-Clip", selected = state.antiClip, onClick = onAntiClip)
             }
         }
     }
 }
 
+/** Bekannte Rechner verbinden oder vergessen, neue von Hand eintragen. */
 @Composable
-private fun ConnectDialog(found: List<TinyHost>, onConnect: (String, Int) -> Unit, onDismiss: () -> Unit) {
+private fun HostsDialog(
+    hosts: List<TinyHost>,
+    onConnect: (TinyHost) -> Unit,
+    onRemove: (TinyHost) -> Unit,
+    onDismiss: () -> Unit,
+) {
     var manual by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Mit TinyEQ verbinden") },
+        title = { Text("Rechner") },
         text = {
-            Column {
-                if (found.isEmpty()) {
-                    Text("Suche im WLAN …", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                } else {
-                    for (host in found) {
-                        TextButton(onClick = { onConnect(host.host, host.port) }) {
-                            Text("${host.name}  (${host.host})")
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                for (host in hosts) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(
+                            Modifier.weight(1f).clickable(onClickLabel = "Verbinden") { onConnect(host) }.padding(vertical = 8.dp),
+                        ) {
+                            Text(host.name, color = Ink, style = MaterialTheme.typography.bodyLarge)
+                            if (host.host != host.name) {
+                                Text(host.host, color = Muted, style = MaterialTheme.typography.bodySmall)
+                            }
                         }
+                        TextButton(onClick = { onRemove(host) }) { Text("Entfernen", color = Muted) }
                     }
                 }
-                Spacer(Modifier.height(12.dp))
+                Text(
+                    "Rechner im selben WLAN erscheinen von selbst.",
+                    Modifier.padding(vertical = 8.dp),
+                    color = Muted,
+                    style = MaterialTheme.typography.bodySmall,
+                )
                 OutlinedTextField(
                     value = manual,
                     onValueChange = { manual = it },
@@ -618,11 +1043,11 @@ private fun ConnectDialog(found: List<TinyHost>, onConnect: (String, Int) -> Uni
                 enabled = manual.isNotBlank(),
                 onClick = {
                     val (host, port) = parseHost(manual)
-                    onConnect(host, port)
+                    onConnect(TinyHost(manual.trim(), host, port))
                 },
             ) { Text("Verbinden") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Abbrechen") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Schließen") } },
     )
 }
 

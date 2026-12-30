@@ -13,6 +13,8 @@ mod control;
 mod net;
 #[cfg(target_os = "linux")]
 mod shared;
+#[cfg(target_os = "linux")]
+mod update;
 
 use clap::{Parser, Subcommand, ValueEnum};
 
@@ -75,6 +77,11 @@ enum Command {
         #[arg(value_enum)]
         mode: Option<Switch>,
     },
+    /// Preamp bei viel Luft langsam bis 0 dB anheben, an/aus; ohne Angabe umschalten
+    AutoRaise {
+        #[arg(value_enum)]
+        mode: Option<Switch>,
+    },
     /// Setzt den Preamp auf den Auto-Gain-Vorschlag
     AutoGain,
     /// Kopiert alle Bänder eines Kanals auf den anderen
@@ -88,6 +95,8 @@ enum Command {
     /// Presets anzeigen, speichern, laden, löschen
     #[command(subcommand)]
     Preset(PresetCommand),
+    /// Aktualisiert den laufenden Daemon auf die neueste Version (Ton setzt kurz aus)
+    Update,
     /// Schickt eine JSON-Anfrage direkt, z. B. '{"cmd":"get_state"}'
     Raw { json: String },
 }
@@ -123,7 +132,7 @@ fn run(_: Command) -> anyhow::Result<()> {
 fn run(command: Command) -> anyhow::Result<()> {
     let list_presets = matches!(command, Command::Preset(PresetCommand::List));
     let request = match command {
-        Command::Daemon { target, port } => return daemon(target, port),
+        Command::Daemon { target, port } => return update::supervise(|| daemon(target, port)),
         Command::Status => Request::GetState,
         Command::Band { id, channel, kind, freq, gain, q, on, off } => Request::SetBand {
             id,
@@ -137,9 +146,11 @@ fn run(command: Command) -> anyhow::Result<()> {
         Command::Preamp { gain } => Request::SetPreamp { gain },
         Command::Bypass { mode } => Request::Bypass { on: mode.map(|m| matches!(m, Switch::On)) },
         Command::AntiClip { mode } => Request::AntiClip { on: mode.map(|m| matches!(m, Switch::On)) },
+        Command::AutoRaise { mode } => Request::AutoRaise { on: mode.map(|m| matches!(m, Switch::On)) },
         Command::AutoGain => Request::AutoGain,
         Command::Copy { from } => Request::CopyChannel { from },
         Command::Reset => Request::Reset,
+        Command::Update => Request::Update,
         Command::Preset(preset) => match preset {
             PresetCommand::List => Request::GetState,
             PresetCommand::Save { name } => Request::SavePreset { name },
@@ -152,7 +163,9 @@ fn run(command: Command) -> anyhow::Result<()> {
     if !response.ok {
         anyhow::bail!("{}", response.error.unwrap_or_default());
     }
-    if list_presets {
+    if request == Request::Update {
+        println!("Update gestartet. Verlauf: journalctl --user -u tinyeq -f");
+    } else if list_presets {
         print_presets(&response);
     } else {
         print_status(&response);
@@ -182,10 +195,11 @@ fn daemon(target: Option<String>, port: u16) -> anyhow::Result<()> {
 fn print_status(response: &Response) {
     let Some(state) = &response.state else { return };
     println!(
-        "Preamp {:+.1} dB   Bypass {}   Anti-Clip {}",
+        "Preamp {:+.1} dB   Bypass {}   Anti-Clip {}   Auto-Lauter {}",
         state.preamp,
         if state.bypass { "an" } else { "aus" },
-        if state.anti_clip { "an" } else { "aus" }
+        if state.anti_clip { "an" } else { "aus" },
+        if state.auto_raise { "an" } else { "aus" }
     );
     if response.presets.is_some() {
         println!("Preset {}", response.preset.as_deref().unwrap_or("–"));

@@ -1,38 +1,52 @@
 package com.tinyeq.ui
 
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+
+// Fast schwarz, Weiß und ein Blau, wie bei Weavay. Weitere Farben haben nur die Bänder und Warnungen.
+val Ink = Color(0xFFF2F2F5)
+val Muted = Color(0xFFA6A7B0)
+val Accent = Color(0xFF3D7DFB)
+val AccentLight = Color(0xFF8FC0FF)
+val SceneBase = Color(0xFF0A0B0F)
+private val Sheet = Color(0xFF1D1E24)
 
 private val Colors = darkColorScheme(
-    primary = Color(0xFF4FC3F7),
-    onPrimary = Color(0xFF00222E),
-    secondary = Color(0xFF80CBC4),
-    background = Color(0xFF0E1216),
-    onBackground = Color(0xFFE3E7EB),
-    surface = Color(0xFF151A20),
-    onSurface = Color(0xFFE3E7EB),
-    surfaceVariant = Color(0xFF1E252C),
-    onSurfaceVariant = Color(0xFFA9B3BC),
+    primary = AccentLight,
+    onPrimary = Color(0xFF00183F),
+    background = SceneBase,
+    onBackground = Ink,
+    surface = Sheet,
+    onSurface = Ink,
+    surfaceContainer = Sheet,
+    surfaceContainerHigh = Sheet,
+    onSurfaceVariant = Muted,
 )
 
-val CurveBackground = Color(0xFF12171C)
-val GridColor = Color(0x1FFFFFFF)
-val ZeroLineColor = Color(0x47FFFFFF)
+val GridColor = Color(0x14FFFFFF)
+val ZeroLineColor = Color(0x40FFFFFF)
 val LabelColor = Color(0x80FFFFFF)
-val CurveColor = Color(0xFF4FC3F7)
-val BypassCurveColor = Color(0xFF6B757E)
-val ClipColor = Color(0xFFFF5252)
+val BypassCurveColor = Color(0xFF7C7E88)
+val ClipColor = Color(0xFFFF453A)
 
 private val BandColors = listOf(
-    0xFFEF5350, 0xFFFF7043, 0xFFFFCA28, 0xFFD4E157, 0xFF66BB6A,
-    0xFF26C6DA, 0xFF42A5F5, 0xFF7E57C2, 0xFFAB47BC, 0xFFEC407A,
+    0xFFFF6961, 0xFFFF9F45, 0xFFFFD426, 0xFFB5E550, 0xFF30D158,
+    0xFF40D5D0, 0xFF5AB8FF, 0xFF8E8CFF, 0xFFC77DFF, 0xFFFF6FA5,
+    0xFFFFC2A8, 0xFFE6F2A0, 0xFF9AF0CF, 0xFFC3CCFF,
 ).map { Color(it) }
 
 fun bandColor(index: Int): Color = BandColors[index % BandColors.size]
 
 @Composable
 fun TinyEqTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = Colors, content = content)
+    MaterialTheme(
+        colorScheme = Colors,
+        shapes = Shapes(extraSmall = RoundedCornerShape(18.dp), extraLarge = RoundedCornerShape(28.dp)),
+        content = content,
+    )
 }

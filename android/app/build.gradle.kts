@@ -17,6 +17,10 @@ val keystore = Properties().apply {
     if (keystoreFile.exists()) keystoreFile.inputStream().use { load(it) }
 }
 
+// Eine Version für App und Daemon, aus Cargo.toml.
+val appVersion = Regex("(?m)^version = \"(\\d+)\\.(\\d+)\\.(\\d+)\"")
+    .find(rootProject.file("../Cargo.toml").readText())!!.destructured.toList().map { it.toInt() }
+
 android {
     namespace = "com.tinyeq"
     compileSdk = 36
@@ -25,8 +29,9 @@ android {
         applicationId = "com.tinyeq"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.1.0"
+        versionCode = appVersion[0] * 10_000 + appVersion[1] * 100 + appVersion[2]
+        versionName = appVersion.joinToString(".")
+        buildConfigField("String", "UPDATE_URL", "\"${rootProject.file("../release/url").readText().trim()}\"")
     }
 
     signingConfigs {
@@ -58,6 +63,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 

@@ -63,12 +63,14 @@ enum class ChannelMode(val label: String, val channel: Channel?) {
 
 @Serializable
 data class EqState(
-    /** `channels[0]` links, `channels[1]` rechts, je 10 Bänder. */
+    /** `channels[0]` links, `channels[1]` rechts, gleich viele Bänder. */
     val channels: List<List<Band>>,
     val preamp: Float,
     val bypass: Boolean,
     /** Der Daemon senkt den Preamp bei Clipping; ältere Daemons kennen das nicht. */
     @SerialName("anti_clip") val antiClip: Boolean = false,
+    /** Preamp bei viel Luft langsam anheben; null, wenn der Daemon das nicht kennt. */
+    @SerialName("auto_raise") val autoRaise: Boolean? = null,
 ) {
     fun bands(channel: Channel): List<Band> = channels[channel.index]
 
@@ -101,6 +103,11 @@ sealed class ServerEvent {
     @SerialName("presets")
     data class Presets(val presets: List<String>) : ServerEvent()
 
+    /** Alle Presets samt Inhalt, Antwort auf `export_presets`. */
+    @Serializable
+    @SerialName("preset_backup")
+    data class PresetBackup(val presets: JsonObject) : ServerEvent()
+
     @Serializable
     @SerialName("meters")
     data class Meters(
@@ -108,14 +115,37 @@ sealed class ServerEvent {
         val clips: Long,
     ) : ServerEvent()
 
+    /** Version des Daemons und Stand seines Updates; Daemons vor 0.3.0 schicken das nicht. */
+    @Serializable
+    @SerialName("daemon")
+    data class Daemon(
+        val version: String,
+        val update: UpdatePhase,
+        val error: String? = null,
+    ) : ServerEvent()
+
     @Serializable
     @SerialName("error")
     data class Error(val error: String) : ServerEvent()
 }
 
+@Serializable
+enum class UpdatePhase {
+    @SerialName("idle") IDLE,
+    @SerialName("running") RUNNING,
+    @SerialName("restarting") RESTARTING,
+    @SerialName("failed") FAILED,
+}
+
 val protocolJson = Json {
     classDiscriminator = "event"
     ignoreUnknownKeys = true
+}
+
+/** Liest eine Sicherung (Name → Preset, wie `presets.json`); null, wenn es keine ist. */
+fun parseBackup(text: String): JsonObject? {
+    val presets = runCatching { protocolJson.parseToJsonElement(text) }.getOrNull() as? JsonObject
+    return presets?.takeIf { all -> all.isNotEmpty() && all.values.all { it is JsonObject && ("channels" in it || "bands" in it) } }
 }
 
 object Requests {
@@ -146,9 +176,19 @@ object Requests {
         put("on", on)
     }
 
+    fun autoRaise(on: Boolean): JsonObject = buildJsonObject {
+        put("cmd", "auto_raise")
+        put("on", on)
+    }
+
     fun preset(cmd: String, name: String): JsonObject = buildJsonObject {
         put("cmd", cmd)
         put("name", name)
+    }
+
+    fun importPresets(presets: JsonObject): JsonObject = buildJsonObject {
+        put("cmd", "import_presets")
+        put("presets", presets)
     }
 
     fun copyChannel(from: Channel): JsonObject = buildJsonObject {

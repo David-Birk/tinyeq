@@ -11,6 +11,7 @@ use anyhow::{Context, Result};
 
 use crate::protocol::{self, Request, Response};
 use crate::shared::{Change, Shared};
+use crate::update;
 
 pub fn socket_path() -> PathBuf {
     env::var_os("XDG_RUNTIME_DIR")
@@ -43,7 +44,7 @@ pub fn spawn_server(shared: Arc<Shared>) -> Result<()> {
     Ok(())
 }
 
-fn serve_client(stream: UnixStream, shared: &Shared) -> Result<()> {
+fn serve_client(stream: UnixStream, shared: &Arc<Shared>) -> Result<()> {
     let reader = BufReader::new(stream.try_clone()?);
     let mut writer = stream;
     for line in reader.lines() {
@@ -63,7 +64,10 @@ fn serve_client(stream: UnixStream, shared: &Shared) -> Result<()> {
 
 /// Wendet eine Anfrage an und verteilt die Änderung. `client` kennzeichnet den Absender
 /// (0 = CLI), damit WebSocket-Clients ihre eigenen Regler-Bewegungen nicht zurückbekommen.
-pub fn execute(shared: &Shared, request: &Request, client: u64) -> Response {
+pub fn execute(shared: &Arc<Shared>, request: &Request, client: u64) -> Response {
+    if *request == Request::Update {
+        update::start(shared.clone());
+    }
     let mut state = shared.state.lock().unwrap();
     let mut result = Err(String::new());
     shared.presets.send_if_modified(|presets| {

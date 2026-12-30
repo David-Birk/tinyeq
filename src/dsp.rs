@@ -265,6 +265,8 @@ pub struct Eq {
     bands: [[BandProc; NUM_BANDS]; CHANNELS],
     preamp: Ramp,
     wet: Ramp,
+    /// 1 normal, 0 stumm.
+    out: Ramp,
 }
 
 impl Eq {
@@ -277,6 +279,7 @@ impl Eq {
             }),
             preamp: Ramp::new(db_to_lin(state.preamp)),
             wet: Ramp::new(if state.bypass { 0.0 } else { 1.0 }),
+            out: Ramp::new(1.0),
         }
     }
 
@@ -289,6 +292,11 @@ impl Eq {
         }
         self.preamp.target = db_to_lin(state.preamp);
         self.wet.target = if state.bypass { 0.0 } else { 1.0 };
+    }
+
+    /// Blendet den Ausgang aus oder wieder ein, auch im Bypass.
+    pub fn set_muted(&mut self, muted: bool) {
+        self.out.target = if muted { 0.0 } else { 1.0 };
     }
 
     /// Verarbeitet interleavte Samples mit `CHANNELS` Kanälen in place.
@@ -308,11 +316,13 @@ impl Eq {
         }
         self.preamp.step(self.k);
         self.wet.step(self.k);
+        self.out.step(self.k);
 
         for (i, frame) in block.chunks_exact_mut(CHANNELS).enumerate() {
             let t = (i + 1) as f64 / frames as f64;
             let gain = self.preamp.at(t);
             let wet = self.wet.at(t);
+            let out = self.out.at(t);
             for (ch, sample) in frame.iter_mut().enumerate() {
                 let dry = *sample as f64;
                 let mut x = dry * gain;
@@ -321,7 +331,7 @@ impl Eq {
                     let y = band.state.tick(&band.coeffs, x);
                     x += mix * (y - x);
                 }
-                *sample = (dry + wet * (x - dry)) as f32;
+                *sample = (out * (dry + wet * (x - dry))) as f32;
             }
         }
     }
@@ -472,6 +482,16 @@ mod tests {
         eq.set_state(&state_with(5, BandType::HighPass, 1000.0, 0.0, 0.707));
         let gain = sine_gain_db(&mut eq, 100.0);
         assert!(gain.is_finite() && gain < -30.0, "gain = {gain}");
+    }
+
+    #[test]
+    fn mute_fades_out_without_a_step() {
+        let mut eq = Eq::new(&EqState::default(), FS);
+        eq.set_muted(true);
+        let mut buf = vec![0.5f32; 9600 * CHANNELS];
+        eq.process(&mut buf);
+        assert!(buf.windows(3).all(|w| (w[2] - w[0]).abs() < 0.01), "kein Sprung");
+        assert_eq!(buf[buf.len() - 1], 0.0);
     }
 
     #[test]

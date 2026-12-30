@@ -1,17 +1,15 @@
 package com.tinyeq.ui
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -19,10 +17,13 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -89,15 +90,24 @@ fun EqCurve(
 
     Canvas(
         modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(CurveBackground)
+            .semantics {
+                contentDescription = "Frequenzkurve, Band ${selected + 1} von ${bands.size} ausgewählt"
+                // Ohne Sicht lassen sich die Punkte nicht antippen.
+                customActions = listOf(1 to "Nächstes Band", -1 to "Voriges Band").map { (step, label) ->
+                    CustomAccessibilityAction(label) {
+                        select((currentSelected + step).mod(current.size))
+                        true
+                    }
+                }
+            }
             .pointerInput(Unit) {
                 val touchRadius = 32.dp.toPx()
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     val geo = Geo(size.width.toFloat(), size.height.toFloat())
                     val bands = current
-                    val hit = bands.indices
+                    // Liegen Punkte genau übereinander, gewinnt der sichtbare, also der ausgewählte.
+                    val hit = bands.indices.sortedByDescending { it == currentSelected }
                         .minByOrNull { (geo.handle(bands[it]) - down.position).getDistance() }
                         ?.takeIf { (geo.handle(bands[it]) - down.position).getDistance() < touchRadius }
                     if (hit != null) select(hit)
@@ -133,12 +143,13 @@ fun EqCurve(
         val geo = Geo(size.width, size.height)
         drawGrid(geo, textMeasurer)
 
-        val curveColor = if (bypass) BypassCurveColor else CurveColor
+        val curveColor = if (bypass) BypassCurveColor else Accent
+        val lineColor = if (bypass) BypassCurveColor else AccentLight
         val zeroY = geo.y(0f)
 
         otherCoeffs?.let { other ->
             val path = curvePath(geo) { other.responseDb(it) }
-            drawPath(path, curveColor.copy(alpha = 0.35f), style = Stroke(1.5.dp.toPx()))
+            drawPath(path, lineColor.copy(alpha = 0.4f), style = Stroke(1.5.dp.toPx()))
         }
 
         selectedCoeffs?.let { c ->
@@ -153,16 +164,20 @@ fun EqCurve(
             lineTo(0f, zeroY)
             close()
         }
-        drawPath(fill, curveColor.copy(alpha = 0.16f))
+        // Zur Nulllinie hin ausblenden, in beide Richtungen.
+        val edge = curveColor.copy(alpha = 0.55f)
+        drawPath(fill, Brush.verticalGradient(0.25f to edge, 0.5f to curveColor.copy(alpha = 0.12f), 0.75f to edge))
+        // Weicher Schein hinter der Linie.
+        drawPath(curve, curveColor.copy(alpha = 0.25f), style = Stroke(9.dp.toPx(), join = StrokeJoin.Round))
         drawPath(
             curve,
-            curveColor,
+            lineColor,
             style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
         )
 
-        bands.forEachIndexed { i, band ->
-            drawHandle(geo.handle(band), i, band.enabled, i == selected, textMeasurer)
-        }
+        bands.forEachIndexed { i, band -> if (i != selected) drawHandle(geo.handle(band), i, band.enabled, false) }
+        // Zuletzt, damit der gewählte Punkt nie verdeckt ist.
+        bands.getOrNull(selected)?.let { drawHandle(geo.handle(it), selected, it.enabled, true) }
     }
 }
 
@@ -194,19 +209,17 @@ private fun DrawScope.drawGrid(geo: Geo, textMeasurer: TextMeasurer) {
     }
 }
 
-private fun DrawScope.drawHandle(
-    center: Offset,
-    index: Int,
-    enabled: Boolean,
-    selected: Boolean,
-    textMeasurer: TextMeasurer,
-) {
-    val color = bandColor(index).copy(alpha = if (enabled) 1f else 0.35f)
-    if (selected) drawCircle(color.copy(alpha = 0.25f), radius = 22.dp.toPx(), center = center)
-    drawCircle(color, radius = (if (selected) 13 else 10).dp.toPx(), center = center)
-    val layout = textMeasurer.measure(
-        "${index + 1}",
-        TextStyle(color = Color(0xDD000000), fontSize = 10.sp, fontWeight = FontWeight.Bold),
-    )
-    drawText(layout, topLeft = center - Offset(layout.size.width / 2f, layout.size.height / 2f))
+/** Punkt auf der Kurve; der ausgewählte ist größer, mit weißem Kern und Schein in der Bandfarbe. */
+private fun DrawScope.drawHandle(center: Offset, index: Int, enabled: Boolean, selected: Boolean) {
+    val alpha = if (enabled) 1f else 0.35f
+    val color = bandColor(index)
+    if (selected) {
+        drawCircle(color.copy(alpha = 0.28f * alpha), 20.dp.toPx(), center)
+        drawCircle(color.copy(alpha = alpha), 11.dp.toPx(), center)
+        drawCircle(Color.White.copy(alpha = alpha), 6.dp.toPx(), center)
+    } else {
+        // Dunkler Rand trennt den Punkt von der Linie.
+        drawCircle(SceneBase.copy(alpha = 0.55f * alpha), 8.dp.toPx(), center)
+        drawCircle(color.copy(alpha = alpha), 6.dp.toPx(), center)
+    }
 }

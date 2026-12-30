@@ -6,24 +6,51 @@ import android.net.nsd.NsdServiceInfo
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.serialization.Serializable
 
-data class TinyHost(val name: String, val host: String, val port: Int)
+/** Ein Rechner mit TinyEQ. Der Name bleibt, die Adresse kann sich per DHCP ändern. */
+@Serializable
+data class TinyHost(val name: String, val host: String, val port: Int) {
+    fun sameAs(other: TinyHost) = name == other.name || (host == other.host && port == other.port)
+}
+
+/** Nimmt [found] auf; ein schon bekannter Rechner behält seinen Platz und bekommt Name und Adresse von [found]. */
+fun List<TinyHost>.merge(found: TinyHost): List<TinyHost> {
+    val index = indexOfFirst { it.sameAs(found) }
+    if (index < 0) return this + found
+    return mapIndexedNotNull { i, host -> if (i == index) found else host.takeUnless { it.sameAs(found) } }
+}
 
 /** Sucht per mDNS nach `_tinyeq._tcp` (angekündigt von Avahi auf dem Tiny). */
 @Suppress("DEPRECATION") // resolveService/host: die Nachfolger gibt es erst ab API 34
 fun discoverTinyEq(context: Context): Flow<TinyHost> = callbackFlow {
     val nsd = context.getSystemService(NsdManager::class.java)
 
+    // Vor Android 14 löst NsdManager nur einen Dienst gleichzeitig auf, weitere schlagen fehl.
+    val waiting = ArrayDeque<NsdServiceInfo>()
+    fun resolveNext() {
+        val info = synchronized(waiting) { waiting.firstOrNull() } ?: return
+        fun done() {
+            synchronized(waiting) { waiting.removeFirst() }
+            resolveNext()
+        }
+        nsd.resolveService(info, object : NsdManager.ResolveListener {
+            override fun onServiceResolved(resolved: NsdServiceInfo) {
+                resolved.host?.hostAddress?.let {
+                    // Avahi kündigt „TinyEQ auf <Rechner>“ an.
+                    trySend(TinyHost(resolved.serviceName.removePrefix("TinyEQ auf "), it, resolved.port))
+                }
+                done()
+            }
+
+            override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) = done()
+        })
+    }
+
     val listener = object : NsdManager.DiscoveryListener {
         override fun onServiceFound(info: NsdServiceInfo) {
-            nsd.resolveService(info, object : NsdManager.ResolveListener {
-                override fun onServiceResolved(resolved: NsdServiceInfo) {
-                    val address = resolved.host?.hostAddress ?: return
-                    trySend(TinyHost(resolved.serviceName, address, resolved.port))
-                }
-
-                override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) {}
-            })
+            val idle = synchronized(waiting) { waiting.isEmpty().also { waiting.addLast(info) } }
+            if (idle) resolveNext()
         }
 
         override fun onServiceLost(info: NsdServiceInfo) {}
