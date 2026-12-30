@@ -15,7 +15,7 @@
 
 **English** • [Deutsch](README.de.md)
 
-<img src="docs/app.png" alt="TinyEQ app: frequency curve, presets and computer selection">
+<img src="docs/hero.webp" alt="TinyEQ: equalize your Linux PC live from your phone">
 
 </div>
 

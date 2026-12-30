@@ -15,7 +15,7 @@
 
 [English](README.md) • **Deutsch**
 
-<img src="docs/app.png" alt="TinyEQ-App: Frequenzkurve, Presets und Rechnerauswahl">
+<img src="docs/hero.webp" alt="TinyEQ: den Linux-PC live vom Handy aus einstellen">
 
 </div>
 
