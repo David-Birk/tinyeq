@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="18 18 72 72" role="img" aria-label="TinyEQ">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="18" x2="0" y2="90" gradientUnits="userSpaceOnUse"><stop stop-color="#2A2C33"/><stop offset="1" stop-color="#0B0B0D"/></linearGradient>
+    <linearGradient id="blue" x1="0" y1="33" x2="0" y2="75" gradientUnits="userSpaceOnUse"><stop stop-color="#8FC0FF"/><stop offset="1" stop-color="#3D7DFB"/></linearGradient>
+  </defs>
+  <rect x="18" y="18" width="72" height="72" rx="17" fill="url(#bg)"/>
+  <g fill="#fff">
+    <rect x="28.5" y="33" width="13" height="42" rx="6.5" fill-opacity=".16"/>
+    <rect x="66.5" y="33" width="13" height="42" rx="6.5" fill-opacity=".16"/>
+    <rect x="28.5" y="50" width="13" height="25" rx="6.5"/>
+    <rect x="66.5" y="43" width="13" height="32" rx="6.5"/>
+  </g>
+  <rect x="47.5" y="33" width="13" height="42" rx="6.5" fill="url(#blue)"/>
+</svg>

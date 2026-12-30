@@ -1,38 +1,37 @@
-# Mitmachen
+# Contributing to TinyEQ
 
-Fehlerberichte, Ideen und Code sind willkommen.
+Thanks for your interest! Bug reports, ideas and code are all welcome, in English or German.
 
-## Fehler melden
+## Reporting bugs
 
-Bitte als [Issue](https://github.com/David-Birk/tinyeq/issues) mit:
+Open an [issue](https://github.com/David-Birk/tinyeq/issues) and include:
 
-- Distribution und Ausgabe von `tinyeq --version` und `tinyeq status`
-- Log: `journalctl --user -u tinyeq -n 50`
-- bei der App: Android-Version, App-Version und was du getippt hast
+- your distribution and the output of `tinyeq --version` and `tinyeq status`
+- the log: `journalctl --user -u tinyeq -n 50`
+- for the app: Android version, app version and the steps that led to the problem
 
-Sicherheitslücken bitte nicht als öffentliches Issue, sondern über
-[Security → Report a vulnerability](https://github.com/David-Birk/tinyeq/security/advisories/new).
+Please report security issues [privately](https://github.com/David-Birk/tinyeq/security/advisories/new), not as a public issue.
 
-## Code beitragen
+## Submitting code
 
-1. Repo forken, Branch anlegen, ändern.
-2. Tests laufen lassen:
+1. Fork the repository and create a branch.
+2. Make your change and run the tests:
    ```bash
-   cargo test                                    # Daemon
-   cd android && gradle testDebugUnitTest        # App
+   cargo test                                    # daemon
+   cd android && gradle testDebugUnitTest        # app
    ```
-3. Pull Request öffnen und kurz beschreiben, was sich für Nutzer ändert.
+3. Open a pull request and describe what changes for users.
 
-Dieses Repo ist ein Spiegel, entwickelt wird auf einem eigenen GitLab. Pull Requests werden deshalb
-nicht direkt hier gemergt, sondern dort übernommen und erscheinen danach auch hier. Du bleibst Autor des Commits.
+This repository is a mirror of a private GitLab. Pull requests are therefore not merged here directly. They are applied
+there and then appear here, with you as the commit author.
 
-## Worauf es ankommt
+## Guidelines
 
-- **Lautsprecher schützen:** Nichts darf plötzlich lauter werden oder knacken, auch nicht bei Neustart,
-  Update oder unlesbaren Dateien.
-- **Der Audio-Thread blockiert nie:** keine Locks, die warten, keine Speicheranforderung, keine Ein-/Ausgabe.
-- **Alte Einstellungen bleiben lesbar.** Ändert sich das Format, gehört ein Test mit einer alten Datei dazu.
-- **App und Daemon rechnen gleich:** Filterformeln stehen in `src/dsp.rs` und `Biquad.kt`.
-- Oberfläche, Kommentare und Doku sind auf Deutsch.
+- **Protect the speakers.** Nothing may suddenly get louder or pop, including on restarts, updates and unreadable files.
+- **Never block the audio thread.** No waiting on locks, no allocations, no I/O.
+- **Keep old settings readable.** If the format changes, add a test that loads an old file.
+- **Keep app and daemon in sync.** The filter formulas live in `src/dsp.rs` and `Biquad.kt`.
+- The user interface, code comments and detailed documentation are in German.
 
-Einstieg in den Code: [docs/entwicklung.md](docs/entwicklung.md). Beiträge stehen unter der [MIT-Lizenz](LICENSE).
+For an introduction to the code, see [Development](docs/entwicklung.md) (German).
+By contributing, you agree that your work is released under the [MIT License](LICENSE).

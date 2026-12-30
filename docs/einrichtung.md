@@ -1,4 +1,4 @@
-[← Zurück zur Übersicht](../README.md)
+[← Zurück zur Übersicht](../README.de.md)
 
 # Einrichtung
 
