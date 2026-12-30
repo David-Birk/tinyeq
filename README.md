@@ -12,11 +12,41 @@ Drag a point on the curve and you hear the change right away, in everything your
 
 ## Install
 
-**On your PC** (x86_64 with PipeWire, for example Arch Linux or Debian 13):
+**On your PC** (x86_64 with PipeWire):
+
+<details open><summary><b>Arch, Manjaro, EndeavourOS</b></summary>
 
 ```sh
+sudo pacman -S --needed pipewire wireplumber avahi
 curl -fsSL https://api.expermint.com/tinyeq/install.sh | sh
 ```
+</details>
+<details><summary><b>Ubuntu 24.04+, Linux Mint 22, Debian 13</b></summary>
+
+```sh
+sudo apt install pipewire wireplumber avahi-daemon curl
+curl -fsSL https://api.expermint.com/tinyeq/install.sh | sh
+```
+</details>
+<details><summary><b>Fedora</b></summary>
+
+```sh
+sudo dnf install pipewire wireplumber avahi
+curl -fsSL https://api.expermint.com/tinyeq/install.sh | sh
+```
+</details>
+<details><summary><b>openSUSE Tumbleweed</b></summary>
+
+```sh
+sudo zypper install pipewire wireplumber avahi
+curl -fsSL https://api.expermint.com/tinyeq/install.sh | sh
+```
+</details>
+<details><summary><b>Debian 12 and other distributions</b></summary>
+
+The prebuilt program needs glibc 2.39 or later. On Debian 12, [build from source](docs/einrichtung.md).
+Ubuntu 22.04 is not supported because its PipeWire is too old.
+</details>
 
 Then choose **TinyEQ** as the output device in your sound settings.
 
@@ -24,7 +54,6 @@ Then choose **TinyEQ** as the output device in your sound settings.
 Open it and pick your PC, or enter its host name if it is not listed. The app is currently in German.
 
 The [install script](release/install.sh) needs no root and keeps your settings when you upgrade.
-It requires glibc 2.39; on older systems, [build from source](docs/einrichtung.md).
 
 > [!WARNING]
 > The control port (7070) has no password. Use TinyEQ on a network you trust and never expose the port to the internet.

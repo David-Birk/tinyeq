@@ -12,11 +12,41 @@ Du ziehst einen Punkt auf der Kurve und hörst die Änderung sofort, bei allem, 
 
 ## Installieren
 
-**Auf dem PC** (x86_64 mit PipeWire, zum Beispiel Arch Linux oder Debian 13):
+**Auf dem PC** (x86_64 mit PipeWire):
+
+<details open><summary><b>Arch, Manjaro, EndeavourOS</b></summary>
 
 ```sh
+sudo pacman -S --needed pipewire wireplumber avahi
 curl -fsSL https://api.expermint.com/tinyeq/install.sh | sh
 ```
+</details>
+<details><summary><b>Ubuntu ab 24.04, Linux Mint 22, Debian 13</b></summary>
+
+```sh
+sudo apt install pipewire wireplumber avahi-daemon curl
+curl -fsSL https://api.expermint.com/tinyeq/install.sh | sh
+```
+</details>
+<details><summary><b>Fedora</b></summary>
+
+```sh
+sudo dnf install pipewire wireplumber avahi
+curl -fsSL https://api.expermint.com/tinyeq/install.sh | sh
+```
+</details>
+<details><summary><b>openSUSE Tumbleweed</b></summary>
+
+```sh
+sudo zypper install pipewire wireplumber avahi
+curl -fsSL https://api.expermint.com/tinyeq/install.sh | sh
+```
+</details>
+<details><summary><b>Debian 12 und andere</b></summary>
+
+Das fertige Programm braucht glibc ab 2.39. Auf Debian 12 kannst du TinyEQ [selbst bauen](docs/einrichtung.md).
+Ubuntu 22.04 geht nicht, sein PipeWire ist zu alt.
+</details>
 
 Wähle danach **TinyEQ** in den Klangeinstellungen als Ausgabegerät.
 
@@ -24,7 +54,6 @@ Wähle danach **TinyEQ** in den Klangeinstellungen als Ausgabegerät.
 Öffne sie und wähle deinen PC, oder gib seinen Hostnamen ein, falls er nicht in der Liste steht.
 
 Das [Installationsskript](release/install.sh) braucht kein Root und behält beim Aktualisieren deine Einstellungen.
-Es setzt glibc 2.39 voraus; auf älteren Systemen kannst du TinyEQ [selbst bauen](docs/einrichtung.md).
 
 > [!WARNING]
 > Der Steuerport (7070) hat kein Passwort. Nutze TinyEQ nur in einem Netz, dem du vertraust, und gib den Port nie ins Internet frei.

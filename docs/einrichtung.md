@@ -6,19 +6,22 @@ Für alle, die nicht `install.sh` nutzen oder etwas anpassen wollen.
 
 ## Daemon selbst bauen
 
+Getestet auf diesen Distributionen und Debian 12. Ubuntu 22.04 geht nicht, sein PipeWire ist zu alt.
+
+| Distribution | Abhängigkeiten |
+|---|---|
+| Arch, Manjaro, EndeavourOS | `sudo pacman -S --needed base-devel git clang pipewire` |
+| Ubuntu ab 24.04, Debian ab 12 | `sudo apt install build-essential git curl pkg-config clang libclang-dev libpipewire-0.3-dev` |
+| Fedora | `sudo dnf install git gcc clang clang-devel pipewire-devel pkgconf-pkg-config` |
+| openSUSE Tumbleweed | `sudo zypper install git gcc clang clang-devel pipewire-devel pkgconf-pkg-config` |
+
 ```bash
-# Abhängigkeiten (Debian/Ubuntu); pipewire-rs braucht bindgen, also clang
-sudo apt install build-essential pkg-config clang libclang-dev libpipewire-0.3-dev
 # Rust, falls noch nicht da
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 
-cargo test
-cargo install --path .      # landet in ~/.cargo/bin/tinyeq
+git clone https://github.com/David-Birk/tinyeq.git && cd tinyeq
+cargo install --locked --path .      # landet in ~/.cargo/bin/tinyeq
 ```
-
-Arch: `sudo pacman -S --needed base-devel clang pipewire rustup && rustup default stable`
-(die PipeWire-Header sind im Paket `pipewire` enthalten).
-Fedora: `sudo dnf install clang clang-devel pipewire-devel`.
 
 ## Einrichten
 
@@ -34,10 +37,13 @@ wpctl status                  # ID von „TinyEQ“ unter Sinks
 wpctl set-default <ID>
 
 # 4. Damit die App den Rechner findet
-sudo apt install avahi-daemon        # Arch: sudo pacman -S avahi && sudo systemctl enable --now avahi-daemon
+# (Paket avahi-daemon bei Debian/Ubuntu, sonst avahi)
+sudo systemctl enable --now avahi-daemon
 sudo cp avahi/tinyeq.service /etc/avahi/services/
-# Firewall, falls aktiv
-sudo ufw allow 7070/tcp
+
+# 5. Firewall, falls aktiv
+sudo ufw allow 7070/tcp                                                      # Ubuntu, Mint
+sudo firewall-cmd --permanent --add-port=7070/tcp && sudo firewall-cmd --reload   # Fedora, openSUSE
 ```
 
 Dauerhaft als User-Service:
