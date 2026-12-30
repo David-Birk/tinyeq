@@ -1,18 +1,44 @@
-<p align="center"><img src="docs/hero.webp" alt="TinyEQ: Equalizer für den Linux-PC, live vom Handy gesteuert"></p>
+<div align="center">
+
+<img src="docs/logo.svg" width="112" alt="TinyEQ logo">
 
 # TinyEQ
 
-[![Release](https://img.shields.io/github/v/release/David-Birk/tinyeq?style=flat-square&color=3D7DFB)](https://github.com/David-Birk/tinyeq/releases/latest)
-[![License](https://img.shields.io/badge/license-MIT-3D7DFB?style=flat-square)](LICENSE)
+**Ein parametrischer Equalizer für Linux, live gesteuert vom Handy**
 
-TinyEQ ist ein systemweiter parametrischer Equalizer für Linux, gesteuert über eine Android-App.
-Du ziehst einen Punkt auf der Kurve und hörst die Änderung sofort, bei allem, was dein PC abspielt.
+[![Release](https://img.shields.io/github/v/release/David-Birk/tinyeq?color=3D7DFB)](https://github.com/David-Birk/tinyeq/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-3D7DFB)](LICENSE)
+![Linux](https://img.shields.io/badge/Linux-PipeWire-FCC624?logo=linux&logoColor=black)
+![Android](https://img.shields.io/badge/Android-8%2B-3DDC84?logo=android&logoColor=white)
 
-[English](README.md) · [Download](https://github.com/David-Birk/tinyeq/releases/latest) · [Dokumentation](#dokumentation) · [Fehler melden](https://github.com/David-Birk/tinyeq/issues)
+[Installation](#installation) • [Benutzung](#benutzung) • [Dokumentation](#dokumentation) • [Mitmachen](#mitmachen)
 
-## Installieren
+[English](README.md) • **Deutsch**
 
-**Auf dem PC** (x86_64 mit PipeWire):
+<img src="docs/app.png" alt="TinyEQ-App: Frequenzkurve, Presets und Rechnerauswahl">
+
+</div>
+
+TinyEQ gibt jedem Linux-PC mit PipeWire einen systemweiten Equalizer, egal ob Desktop, Laptop oder Mini-PC an der
+Anlage. Du ziehst die Bänder auf dem Android-Handy und hörst die Änderung sofort.
+
+## Funktionen
+
+- **14 Bänder je Kanal**: Peak, Low-/High-Shelf, Low-/High-Pass und Notch, links und rechts gemeinsam oder getrennt
+- **Live steuern**: Punkte auf der Kurve ziehen, Breite mit zwei Fingern ändern, per Bypass direkt vergleichen
+- **Schutz für Lautsprecher**: Anti-Clip senkt den Preamp vor dem Übersteuern, Auto-Lauter hebt ihn bei viel Luft langsam wieder an
+- **Verschlüsselt und mit PIN geschützt**: jedes Handy einmal koppeln, danach verbindet es sich von selbst
+- **Einmessen**: mit USB-Interface und Messmikrofon, auch mit Kalibrierdateien aus REW
+- **Presets**: auf dem Rechner gespeichert, als Datei exportier- und importierbar
+- **Mehrere Rechner**: im Netzwerk automatisch gefunden, Wechsel in der App
+- **Updates per Knopfdruck**: signiert, für App und Rechner; startet eine neue Version nicht, kommt die vorige zurück
+- **Kommandozeile**: alles geht auch ohne Handy
+
+## Installation
+
+### 1. Rechner
+
+Für x86_64 mit PipeWire. Wähle deine Distribution:
 
 <details open><summary><b>Arch, Manjaro, EndeavourOS</b></summary>
 
@@ -48,48 +74,55 @@ Das fertige Programm braucht glibc ab 2.39. Auf Debian 12 kannst du TinyEQ [selb
 Ubuntu 22.04 geht nicht, sein PipeWire ist zu alt.
 </details>
 
-Dabei legst du eine PIN fest. Wähle danach **TinyEQ** in den Klangeinstellungen als Ausgabegerät.
+Das [Skript](release/install.sh) installiert das Programm für deinen Benutzer und richtet einen systemd-Dienst ein, ohne Root.
+Es fragt nach einer PIN, aktualisiert auch ältere Versionen und behält deine Einstellungen.
 
-**Auf dem Handy** (ab Android 8): Installiere die APK aus dem [neuesten Release](https://github.com/David-Birk/tinyeq/releases/latest).
-Öffne sie und wähle deinen PC, oder gib seinen Hostnamen ein, falls er nicht in der Liste steht. Die PIN gibst du einmal ein.
+Wähle danach **TinyEQ** in den Klangeinstellungen als Ausgabegerät.
 
-Das [Installationsskript](release/install.sh) braucht kein Root und behält beim Aktualisieren deine Einstellungen.
+### 2. Android-App
+
+Lade die APK aus dem [neuesten Release](https://github.com/David-Birk/tinyeq/releases/latest) und öffne sie auf dem Handy (ab Android 8).
+
+Selbst bauen oder eine bestimmte Soundkarte wählen: siehe [Einrichtung](docs/einrichtung.md).
 
 > [!NOTE]
 > Die Verbindung ist verschlüsselt, und nur mit der PIN gekoppelte Handys können den Equalizer steuern.
 > Ohne PIN kann es jeder in deinem Netz. Setzen oder ändern: `tinyeq pin`. Eine neue PIN meldet alle Handys ab.
 
-## Was es kann
+## Benutzung
 
-- 14 Bänder je Kanal, links und rechts gemeinsam oder getrennt
-- Peak-, Shelf-, Pass- und Notch-Filter
-- Schutz vor Übersteuern: Der Preamp geht herunter, bevor die Lautsprecher leiden
-- Verschlüsselte Verbindung, geschützt durch eine PIN, die du je Handy einmal eingibst
-- Einmessen mit USB-Interface und Messmikrofon, mit Kalibrierdateien wie in REW
-- Presets, die du exportieren und importieren kannst
-- Eine App für mehrere PCs, automatisch gefunden, wenn dort Avahi läuft
-- Signierte Updates für App und PC; startet eine neue Version nicht, kommt die alte zurück
+Öffne die App, wähle deinen Rechner und gib einmal die PIN ein. Fehlt er in der Liste, füge ihn mit Hostname oder IP-Adresse hinzu.
+Lieber alles auf einen Blick? Schalte im Menü „⋯“ das **Legacy-Design** ein.
 
-## Kommandozeile
+Auf der Kommandozeile:
 
-Alles geht auch ohne Handy:
-
-```sh
-tinyeq band 0 --gain 6          # tiefstes Band um 6 dB anheben
-tinyeq preset save abend        # aktuellen Klang speichern
-tinyeq bypass                   # mit und ohne EQ vergleichen
-tinyeq status                   # Bänder und Pegel anzeigen
+```bash
+tinyeq status                                          # Bänder, Preamp und Pegel
+tinyeq band 1 --gain 6                                 # +6 dB auf Band 1
+tinyeq band 0 --type low-shelf --freq 80 --gain 3      # Typ und Frequenz ändern
+tinyeq band 2 --channel left --gain -4                 # nur linker Kanal
+tinyeq preset save Abend                               # alles als Preset speichern
+tinyeq bypass                                          # A/B-Vergleich umschalten
+tinyeq update                                          # neueste Version installieren
 ```
 
 ## Dokumentation
 
-[Einrichtung und Hilfe](docs/einrichtung.md) · [App](android/README.md) · [Kommandozeile](docs/cli.md) ·
-[Protokoll](docs/protokoll.md) · [Entwicklung](docs/entwicklung.md)
+| Anleitung | Inhalt |
+| --- | --- |
+| [Einrichtung](docs/einrichtung.md) | Selbst bauen, Dienst, Soundkarte, Hilfe bei Problemen |
+| [Android-App](android/README.md) | Bedienung und Bauen der App |
+| [Kommandozeile](docs/cli.md) | Alle Befehle, Anti-Clip und Auto-Lauter im Detail |
+| [Protokoll](docs/protokoll.md) | WebSocket und Unix-Socket, für eigene Programme |
+| [Entwicklung](docs/entwicklung.md) | Aufbau des Codes und Releases |
 
 ## Mitmachen
 
-Fehlerberichte und Pull Requests sind willkommen, siehe [CONTRIBUTING.md](CONTRIBUTING.md) (Englisch).
+Fehlerberichte, Ideen und Pull Requests sind willkommen. Lies bitte zuerst die [Hinweise zum Mitmachen](CONTRIBUTING.md) (Englisch).
+
+- [Fehler melden oder Funktion vorschlagen](https://github.com/David-Birk/tinyeq/issues)
+- [Sicherheitslücke privat melden](https://github.com/David-Birk/tinyeq/security/advisories/new)
 
 ## Lizenz
 
-[MIT](LICENSE)
+TinyEQ steht unter der [MIT-Lizenz](LICENSE).
