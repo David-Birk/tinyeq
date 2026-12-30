@@ -128,6 +128,7 @@ fun EqScreen(vm: EqViewModel) {
     val presets by vm.presets.collectAsStateWithLifecycle()
     val activePreset by vm.activePreset.collectAsStateWithLifecycle()
     val mode by vm.mode.collectAsStateWithLifecycle()
+    val legacy by vm.legacy.collectAsStateWithLifecycle()
     val appUpdate by vm.appUpdate.collectAsStateWithLifecycle()
     val daemon by vm.daemon.collectAsStateWithLifecycle()
     var showUpdate by rememberSaveable { mutableStateOf(false) }
@@ -171,7 +172,7 @@ fun EqScreen(vm: EqViewModel) {
     Box(Modifier.fillMaxSize().scene()) {
         BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(insets).padding(horizontal = 12.dp)) {
             // Auf niedrigen Displays (Querformat, kleine Handys) scrollen statt die Kurve zu quetschen.
-            val low = maxHeight < 700.dp
+            val low = maxHeight < (if (legacy) 800.dp else 700.dp)
             Column(
                 if (low) Modifier.verticalScroll(rememberScrollState()) else Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -182,6 +183,8 @@ fun EqScreen(vm: EqViewModel) {
                     hosts = hosts,
                     current = currentHost,
                     state = state,
+                    legacy = legacy,
+                    onLegacy = vm::toggleLegacy,
                     onHost = vm::connect,
                     onManageHosts = { showConnect = true },
                     onBypass = vm::toggleBypass,
@@ -205,17 +208,22 @@ fun EqScreen(vm: EqViewModel) {
                 } else {
                     val bands = s.bands(mode.shown)
                     val index = selected.coerceIn(0, bands.lastIndex)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PresetMenu(
-                            presets = presets,
-                            active = activePreset,
-                            edited = editedPreset,
-                            onLoad = vm::loadPreset,
-                            onManage = { showPresets = true },
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (activePreset == null) GlassButton("Sichern", { showPresets = true }, Modifier.height(44.dp), active = true)
-                        ChannelMenu(mode, s.linked, vm::setMode, vm::copyChannel)
+                    if (legacy) {
+                        PresetStrip(presets, activePreset, vm::loadPreset) { showPresets = true }
+                        ChannelRow(mode, s.linked, vm::setMode, vm::copyChannel)
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            PresetMenu(
+                                presets = presets,
+                                active = activePreset,
+                                edited = editedPreset,
+                                onLoad = vm::loadPreset,
+                                onManage = { showPresets = true },
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (activePreset == null) GlassButton("Sichern", { showPresets = true }, Modifier.height(44.dp), active = true)
+                            ChannelMenu(mode, s.linked, vm::setMode, vm::copyChannel)
+                        }
                     }
                     GlassCard(curveSize, PaddingValues(10.dp)) {
                         if (mode == ChannelMode.BOTH && !s.linked) {
@@ -241,6 +249,7 @@ fun EqScreen(vm: EqViewModel) {
                         )
                         LevelMeter(meters, clipping)
                     }
+                    if (legacy) BandChips(bands, index, vm::select)
                     BandPanel(
                         band = bands[index],
                         index = index,
@@ -248,13 +257,17 @@ fun EqScreen(vm: EqViewModel) {
                         onCommit = { vm.commitBand(index, it) },
                         onFinished = vm::endDrag,
                     )
-                    OutputPanel(
-                        state = s,
-                        onPreamp = vm::setPreamp,
-                        onPreampFinished = vm::endPreamp,
-                        onAutoGain = vm::autoGain,
-                        onAntiClip = vm::toggleAntiClip,
-                    )
+                    if (legacy) {
+                        LegacyOutput(s, vm::setPreamp, vm::endPreamp, vm::autoGain, vm::toggleAntiClip, vm::toggleBypass)
+                    } else {
+                        OutputPanel(
+                            state = s,
+                            onPreamp = vm::setPreamp,
+                            onPreampFinished = vm::endPreamp,
+                            onAutoGain = vm::autoGain,
+                            onAntiClip = vm::toggleAntiClip,
+                        )
+                    }
                     Spacer(Modifier.height(0.dp))
                 }
             }
@@ -338,6 +351,8 @@ private fun TopBar(
     hosts: List<TinyHost>,
     current: TinyHost?,
     state: EqState?,
+    legacy: Boolean,
+    onLegacy: () -> Unit,
     onHost: (TinyHost) -> Unit,
     onManageHosts: () -> Unit,
     onBypass: () -> Unit,
@@ -395,8 +410,13 @@ private fun TopBar(
             }
         }
         if (state != null) {
-            GlassButton("Bypass", onBypass, Modifier.semantics { selected = state.bypass }, active = state.bypass)
+            // Im Legacy-Design liegt Bypass wieder unten beim Preamp.
+            if (!legacy) GlassButton("Bypass", onBypass, Modifier.semantics { selected = state.bypass }, active = state.bypass)
             DotsMenu("Mehr") { close ->
+                ChoiceItem("Legacy-Design", selected = legacy) {
+                    close()
+                    onLegacy()
+                }
                 if (onMeasure != null) {
                     ChoiceItem("Einmessen …") {
                         close()
@@ -1010,7 +1030,7 @@ private fun FilterGlyph(type: BandType, color: Color) {
 }
 
 @Composable
-private fun ParamSlider(
+internal fun ParamSlider(
     label: String,
     value: String,
     position: Float,

@@ -21,6 +21,8 @@ Steuert den TinyEQ-Daemon auf einem oder mehreren Rechnern live über das WLAN.
 - **Anti-Clip** senkt den Preamp kurz vor und bei Clipping automatisch in 0,5-dB-Schritten
   und hebt ihn bei viel Luft langsam wieder an, höchstens bis 0 dB.
   Das Anheben lässt sich oben im Menü „⋯“ mit **Auto-Lauter** abschalten.
+- **Legacy-Design** im Menü „⋯“ oben: gleiches Aussehen, aber Presets, Kanäle, nummerierte Bänder und alle
+  Schalter liegen offen wie in der ersten Version.
 - **Reset** im Menü „⋯“ oben rechts.
 - **Einmessen** im Menü „⋯“ oben, sobald am Rechner ein USB-Interface mit Eingang hängt: Mikrofon wählen, leise
   anfangen, messen. Die App schlägt Bänder für beide Seiten vor, wahlweise nur bis 300 Hz, und übernimmt sie erst auf

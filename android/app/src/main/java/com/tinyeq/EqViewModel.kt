@@ -30,6 +30,7 @@ private const val KEY_HOST = "host" // bis 0.2.0: nur eine Adresse
 private const val KEY_PORT = "port"
 private const val KEY_HOSTS = "hosts"
 private const val KEY_CURRENT = "current"
+private const val KEY_LEGACY = "legacy"
 
 /**
  * Der lokale Zustand ist führend: Änderungen landen sofort in [state] und werden
@@ -66,6 +67,10 @@ class EqViewModel(app: Application) : AndroidViewModel(app) {
     val mode: StateFlow<ChannelMode> = _mode.asStateFlow()
     /** Beim ersten Zustand: sind die Kanäle verschieden, mit „Links“ starten. */
     private var modeChosen = false
+
+    /** Bedienung der ersten Version: alles offen statt in Menüs. */
+    private val _legacy = MutableStateFlow(prefs.getBoolean(KEY_LEGACY, false))
+    val legacy: StateFlow<Boolean> = _legacy.asStateFlow()
 
     /** Alle bekannten Rechner: gefunden oder von Hand eingetragen. */
     private val _hosts = MutableStateFlow(loadHosts())
@@ -290,6 +295,11 @@ class EqViewModel(app: Application) : AndroidViewModel(app) {
             return true
         }
         return false
+    }
+
+    fun toggleLegacy() {
+        _legacy.update { !it }
+        prefs.edit().putBoolean(KEY_LEGACY, _legacy.value).apply()
     }
 
     fun select(index: Int) {
