@@ -1,4 +1,4 @@
-package app.tinyeq
+package com.tinyeq
 
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope

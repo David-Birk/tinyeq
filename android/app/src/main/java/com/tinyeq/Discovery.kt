@@ -1,4 +1,4 @@
-package app.tinyeq
+package com.tinyeq
 
 import android.content.Context
 import android.net.nsd.NsdManager

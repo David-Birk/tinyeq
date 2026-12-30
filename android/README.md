@@ -10,6 +10,7 @@ Steuert den TinyEQ-Daemon auf dem Tiny live über das WLAN.
   aktuellen Werten oder löscht es. „+ Speichern“ legt ein neues an. Hervorgehoben ist das
   Preset, das genau eingestellt ist; nach jeder Änderung an Bändern oder Preamp nicht mehr.
 - **Preamp, Auto-Gain, Bypass** für den A/B-Vergleich, Pegelanzeige mit Clip-LED.
+- **Anti-Clip** (neben der Clip-LED): senkt den Preamp bei Clipping automatisch in 0,5-dB-Schritten.
 - **Verbindung:** findet den Tiny per mDNS (`_tinyeq._tcp`). Alternativ IP über
   den Verbindungs-Chip oben eingeben. Die letzte Adresse wird gespeichert.
 

@@ -1,4 +1,4 @@
-package app.tinyeq
+package com.tinyeq
 
 import android.app.Application
 import android.content.Context
@@ -151,6 +151,8 @@ class EqViewModel(app: Application) : AndroidViewModel(app) {
     fun endPreamp() {
         draggingPreamp = false
         flush()
+        // Anti-Clip kann den Preamp während des Ziehens gesenkt haben.
+        client.send(Requests.simple("get_state"))
     }
 
     fun autoGain() {
@@ -162,6 +164,12 @@ class EqViewModel(app: Application) : AndroidViewModel(app) {
         val s = _state.value ?: return
         _state.value = s.copy(bypass = !s.bypass)
         client.send(Requests.bypass(!s.bypass))
+    }
+
+    fun toggleAntiClip() {
+        val s = _state.value ?: return
+        _state.value = s.copy(antiClip = !s.antiClip)
+        client.send(Requests.antiClip(!s.antiClip))
     }
 
     fun loadPreset(name: String) {

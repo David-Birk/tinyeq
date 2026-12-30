@@ -1,11 +1,11 @@
-package app.tinyeq
+package com.tinyeq
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import app.tinyeq.ui.EqScreen
-import app.tinyeq.ui.TinyEqTheme
+import com.tinyeq.ui.EqScreen
+import com.tinyeq.ui.TinyEqTheme
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {

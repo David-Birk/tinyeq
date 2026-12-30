@@ -1,4 +1,4 @@
-package app.tinyeq
+package com.tinyeq
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -67,6 +67,8 @@ data class EqState(
     val channels: List<List<Band>>,
     val preamp: Float,
     val bypass: Boolean,
+    /** Der Daemon senkt den Preamp bei Clipping; ältere Daemons kennen das nicht. */
+    @SerialName("anti_clip") val antiClip: Boolean = false,
 ) {
     fun bands(channel: Channel): List<Band> = channels[channel.index]
 
@@ -136,6 +138,11 @@ object Requests {
 
     fun bypass(on: Boolean): JsonObject = buildJsonObject {
         put("cmd", "bypass")
+        put("on", on)
+    }
+
+    fun antiClip(on: Boolean): JsonObject = buildJsonObject {
+        put("cmd", "anti_clip")
         put("on", on)
     }
 

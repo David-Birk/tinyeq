@@ -1,4 +1,4 @@
-package app.tinyeq.ui
+package com.tinyeq.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -26,13 +26,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import app.tinyeq.Band
-import app.tinyeq.GAIN_RANGE
-import app.tinyeq.MAX_FREQ
-import app.tinyeq.MIN_FREQ
-import app.tinyeq.activeCoeffs
-import app.tinyeq.coeffs
-import app.tinyeq.responseDb
+import com.tinyeq.Band
+import com.tinyeq.GAIN_RANGE
+import com.tinyeq.MAX_FREQ
+import com.tinyeq.MIN_FREQ
+import com.tinyeq.activeCoeffs
+import com.tinyeq.coeffs
+import com.tinyeq.responseDb
 import kotlin.math.exp
 import kotlin.math.ln
 

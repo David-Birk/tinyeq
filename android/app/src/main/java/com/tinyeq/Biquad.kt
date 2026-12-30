@@ -1,4 +1,4 @@
-package app.tinyeq
+package com.tinyeq
 
 import kotlin.math.PI
 import kotlin.math.cos

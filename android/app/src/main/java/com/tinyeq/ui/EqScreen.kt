@@ -1,4 +1,4 @@
-package app.tinyeq.ui
+package com.tinyeq.ui
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -57,23 +57,23 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import app.tinyeq.Band
-import app.tinyeq.BandType
-import app.tinyeq.Channel
-import app.tinyeq.ChannelMode
-import app.tinyeq.Connection
-import app.tinyeq.DEFAULT_PORT
-import app.tinyeq.EqState
-import app.tinyeq.EqViewModel
-import app.tinyeq.GAIN_RANGE
-import app.tinyeq.MAX_FREQ
-import app.tinyeq.MAX_PRESET_NAME
-import app.tinyeq.MAX_Q
-import app.tinyeq.MIN_FREQ
-import app.tinyeq.MIN_Q
-import app.tinyeq.ServerEvent
-import app.tinyeq.TinyHost
-import app.tinyeq.suggestedPreamp
+import com.tinyeq.Band
+import com.tinyeq.BandType
+import com.tinyeq.Channel
+import com.tinyeq.ChannelMode
+import com.tinyeq.Connection
+import com.tinyeq.DEFAULT_PORT
+import com.tinyeq.EqState
+import com.tinyeq.EqViewModel
+import com.tinyeq.GAIN_RANGE
+import com.tinyeq.MAX_FREQ
+import com.tinyeq.MAX_PRESET_NAME
+import com.tinyeq.MAX_Q
+import com.tinyeq.MIN_FREQ
+import com.tinyeq.MIN_Q
+import com.tinyeq.ServerEvent
+import com.tinyeq.TinyHost
+import com.tinyeq.suggestedPreamp
 import kotlin.math.exp
 import kotlin.math.ln
 
@@ -142,7 +142,7 @@ fun EqScreen(vm: EqViewModel = viewModel()) {
                     onDragEnd = vm::endDrag,
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                 )
-                LevelMeter(meters, clipping)
+                LevelMeter(meters, clipping, s.antiClip, vm::toggleAntiClip)
                 BandChips(bands, index, vm::select)
                 BandPanel(
                     index = index,
@@ -349,7 +349,12 @@ private fun Waiting(connection: Connection, modifier: Modifier, onConnect: () ->
 }
 
 @Composable
-private fun LevelMeter(meters: ServerEvent.Meters?, clipping: Boolean) {
+private fun LevelMeter(
+    meters: ServerEvent.Meters?,
+    clipping: Boolean,
+    antiClip: Boolean,
+    onAntiClip: () -> Unit,
+) {
     Row(
         Modifier.fillMaxWidth().padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -365,6 +370,8 @@ private fun LevelMeter(meters: ServerEvent.Meters?, clipping: Boolean) {
         )
         Spacer(Modifier.width(4.dp))
         Text("CLIP", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.width(10.dp))
+        FilterChip(selected = antiClip, onClick = onAntiClip, label = { Text("Anti-Clip") })
     }
 }
 

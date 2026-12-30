@@ -1,4 +1,4 @@
-package app.tinyeq
+package com.tinyeq
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

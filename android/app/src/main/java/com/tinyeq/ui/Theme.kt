@@ -1,4 +1,4 @@
-package app.tinyeq.ui
+package com.tinyeq.ui
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
