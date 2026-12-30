@@ -2,6 +2,8 @@
 
 # TinyEQ für Android
 
+![Kurve, Presets und Rechnerauswahl](../docs/app.png)
+
 Steuert den TinyEQ-Daemon auf einem oder mehreren Rechnern live über das WLAN.
 
 - **Kurve:** Bandpunkte mit einem Finger ziehen (Frequenz und Gain). Mit zwei Fingern

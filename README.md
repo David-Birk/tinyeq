@@ -1,109 +1,63 @@
-<div align="center">
-
-<img src="docs/logo.svg" width="112" alt="TinyEQ logo">
+<p align="center"><img src="docs/hero.webp" alt="TinyEQ: equalize your Linux PC live from your phone"></p>
 
 # TinyEQ
 
-**A parametric equalizer for Linux that you control live from your phone**
+[![Release](https://img.shields.io/github/v/release/David-Birk/tinyeq?style=flat-square&color=3D7DFB)](https://github.com/David-Birk/tinyeq/releases/latest)
+[![License](https://img.shields.io/badge/license-MIT-3D7DFB?style=flat-square)](LICENSE)
 
-[![Release](https://img.shields.io/github/v/release/David-Birk/tinyeq?color=3D7DFB)](https://github.com/David-Birk/tinyeq/releases/latest)
-[![License: MIT](https://img.shields.io/badge/license-MIT-3D7DFB)](LICENSE)
-![Linux](https://img.shields.io/badge/Linux-PipeWire-FCC624?logo=linux&logoColor=black)
-![Android](https://img.shields.io/badge/Android-8%2B-3DDC84?logo=android&logoColor=white)
+TinyEQ is a system-wide parametric equalizer for Linux, controlled from an Android app.
+Drag a point on the curve and you hear the change right away, in everything your PC plays.
 
-[Installation](#installation) • [Usage](#usage) • [Documentation](#documentation) • [Contributing](#contributing)
+[Deutsch](README.de.md) · [Download](https://github.com/David-Birk/tinyeq/releases/latest) · [Documentation](#documentation) · [Report a bug](https://github.com/David-Birk/tinyeq/issues)
 
-**English** • [Deutsch](README.de.md)
+## Install
 
-<img src="docs/app.png" alt="TinyEQ app: frequency curve, presets and computer selection">
+**On your PC** (x86_64 with PipeWire, for example Arch Linux or Debian 13):
 
-</div>
-
-TinyEQ adds a system-wide equalizer to any Linux PC running PipeWire, whether desktop, laptop or a mini PC
-wired to your amplifier. Drag the bands on your Android phone and hear the change immediately.
-
-## Features
-
-- **14 bands per channel**: peak, low/high shelf, low/high pass and notch, for left and right together or separately
-- **Live control**: drag points on the curve, pinch to change the width, compare with one tap on bypass
-- **Speaker protection**: Anti-Clip lowers the preamp before the signal clips, Auto-Lauter ("auto louder") slowly raises it again when there is headroom
-- **Presets**: stored on the computer, with export and import as a file
-- **Multiple computers**: found automatically on your network, switch between them in the app
-- **One-tap updates**: signed updates for the app and the computer; if a new version fails to start, the previous one is restored
-- **Command line**: everything also works without a phone
-
-## Installation
-
-### 1. Computer
-
-Requires x86_64, PipeWire and glibc 2.39 or later. Tested on Arch Linux and Debian 13.
-
-```bash
+```sh
 curl -fsSL https://api.expermint.com/tinyeq/install.sh | sh
 ```
 
-The [script](release/install.sh) installs the program for your user and sets up a systemd user service, no root needed.
-It also upgrades older versions and keeps your settings.
+Then choose **TinyEQ** as the output device in your sound settings.
 
-Then select **TinyEQ** as the output device in your sound settings.
+**On your phone** (Android 8 or later): install the APK from the [latest release](https://github.com/David-Birk/tinyeq/releases/latest).
+Open it and pick your PC, or enter its host name if it is not listed. The app is currently in German.
 
-### 2. Android app
+The [install script](release/install.sh) needs no root and keeps your settings when you upgrade.
+It requires glibc 2.39; on older systems, [build from source](docs/einrichtung.md).
 
-Download the APK from the [latest release](https://github.com/David-Birk/tinyeq/releases/latest) and open it on your phone (Android 8 or later).
-The app interface is currently in German.
+> [!WARNING]
+> The control port (7070) has no password. Use TinyEQ on a network you trust and never expose the port to the internet.
 
-To build from source or choose a specific sound card, see the [setup guide](docs/einrichtung.md).
+## What you get
 
-> [!IMPORTANT]
-> Port 7070 has no password: anyone on your network can change the equalizer. Do not expose it to the internet.
+- 14 bands per channel, with left and right linked or separate
+- Peak, shelf, pass and notch filters
+- Clipping protection that turns the preamp down before your speakers suffer
+- Presets you can export and import
+- One app for several PCs, found automatically if they run Avahi
+- Signed updates for app and PC, with rollback if a new version fails to start
 
-## Usage
+## Command line
 
-Open the app and pick your computer. If it is not found automatically, tap the title and enter its host name or IP address.
+You can do it all without the phone, too:
 
-From the command line:
-
-```bash
-tinyeq status                                          # bands, preamp and levels
-tinyeq band 1 --gain 6                                 # +6 dB on band 1
-tinyeq band 0 --type low-shelf --freq 80 --gain 3      # change type and frequency
-tinyeq band 2 --channel left --gain -4                 # left channel only
-tinyeq preset save Evening                             # save everything as a preset
-tinyeq bypass                                          # toggle for an A/B comparison
-tinyeq update                                          # install the latest version
+```sh
+tinyeq band 0 --gain 6          # boost the lowest band by 6 dB
+tinyeq preset save evening      # save the current sound
+tinyeq bypass                   # compare with and without EQ
+tinyeq status                   # show bands and levels
 ```
-
-## How it works
-
-```mermaid
-flowchart LR
-    P[Music, browser, games] --> S[TinyEQ<br>virtual output] --> K[Sound card]
-    A[Android app] -- WebSocket --> S
-    C[Command line] -- Unix socket --> S
-```
-
-A small Rust daemon registers a virtual output device in PipeWire, filters the audio and passes it on to your sound card.
-The app calculates the curve with the same formulas, so it responds without waiting for the network.
 
 ## Documentation
 
-The detailed documentation is in German.
-
-| Guide | Contents |
-| --- | --- |
-| [Setup](docs/einrichtung.md) | Building from source, service, sound card, troubleshooting |
-| [Android app](android/README.md) | Using and building the app |
-| [Command line](docs/cli.md) | All commands, Anti-Clip and Auto-Lauter in detail |
-| [Protocol](docs/protokoll.md) | WebSocket and Unix socket, for your own tools |
-| [Development](docs/entwicklung.md) | Code structure and releases |
+The guides are in German: [Setup and troubleshooting](docs/einrichtung.md) · [App](android/README.md) ·
+[Command line](docs/cli.md) · [Protocol](docs/protokoll.md) · [Development](docs/entwicklung.md)
 
 ## Contributing
 
-Bug reports, ideas and pull requests are welcome. Please read the [contributing guide](CONTRIBUTING.md) first.
-
-- [Report a bug or suggest a feature](https://github.com/David-Birk/tinyeq/issues)
-- [Report a security issue privately](https://github.com/David-Birk/tinyeq/security/advisories/new)
+Bug reports and pull requests are welcome, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
-TinyEQ is released under the [MIT License](LICENSE).
+[MIT](LICENSE)
