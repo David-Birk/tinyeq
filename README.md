@@ -211,3 +211,7 @@ eigene (`release/update.pub`), eine eigene Adresse (`release/url`) und einen Web
 
 Entwickelt wird auf einem eigenen GitLab, dieses Repo ist ein automatischer Spiegel davon. Der ursprüngliche
 Plan steht in [PLAN.md](PLAN.md).
+
+## Lizenz
+
+[MIT](LICENSE)
