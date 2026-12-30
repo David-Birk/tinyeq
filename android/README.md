@@ -1,6 +1,8 @@
+[← Zurück zur Übersicht](../README.md)
+
 # TinyEQ für Android
 
-Steuert den TinyEQ-Daemon auf dem Tiny live über das WLAN.
+Steuert den TinyEQ-Daemon auf einem oder mehreren Rechnern live über das WLAN.
 
 - **Kurve:** Bandpunkte mit einem Finger ziehen (Frequenz und Gain). Mit zwei Fingern
   spreizen oder stauchen ändert die Breite (Q) des ausgewählten Bands.
@@ -23,7 +25,7 @@ Steuert den TinyEQ-Daemon auf dem Tiny live über das WLAN.
   sich von Hand eintragen.
 
 Die Kurve rechnet die App selbst mit denselben Formeln wie der Daemon. Deshalb
-reagiert sie ohne Verzögerung; zum Tiny gehen höchstens 40 Updates pro Sekunde.
+reagiert sie ohne Verzögerung; zum Rechner gehen höchstens 40 Updates pro Sekunde.
 
 ## Bauen
 

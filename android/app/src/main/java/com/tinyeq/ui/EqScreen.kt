@@ -738,7 +738,7 @@ private fun Waiting(connection: Connection, modifier: Modifier, onConnect: () ->
         if (connection !is Connection.Disconnected) CircularProgressIndicator()
         Spacer(Modifier.height(16.dp))
         Text(
-            if (connection is Connection.Disconnected) "Suche TinyEQ im WLAN …" else "Verbinde mit dem Tiny …",
+            if (connection is Connection.Disconnected) "Suche TinyEQ im WLAN …" else "Verbinde mit dem Rechner …",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(16.dp))

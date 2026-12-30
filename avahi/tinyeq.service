@@ -1,6 +1,6 @@
 <?xml version="1.0" standalone='no'?>
 <!DOCTYPE service-group SYSTEM "avahi-service.dtd">
-<!-- Nach /etc/avahi/services/ kopieren, damit die App den Tiny ohne IP findet. -->
+<!-- Nach /etc/avahi/services/ kopieren, damit die App den Rechner ohne IP findet. -->
 <service-group>
   <name replace-wildcards="yes">TinyEQ auf %h</name>
   <service>

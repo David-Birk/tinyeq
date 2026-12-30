@@ -21,7 +21,7 @@ fun List<TinyHost>.merge(found: TinyHost): List<TinyHost> {
     return mapIndexedNotNull { i, host -> if (i == index) found else host.takeUnless { it.sameAs(found) } }
 }
 
-/** Sucht per mDNS nach `_tinyeq._tcp` (angekündigt von Avahi auf dem Tiny). */
+/** Sucht per mDNS nach `_tinyeq._tcp` (angekündigt von Avahi auf dem Rechner). */
 @Suppress("DEPRECATION") // resolveService/host: die Nachfolger gibt es erst ab API 34
 fun discoverTinyEq(context: Context): Flow<TinyHost> = callbackFlow {
     val nsd = context.getSystemService(NsdManager::class.java)
