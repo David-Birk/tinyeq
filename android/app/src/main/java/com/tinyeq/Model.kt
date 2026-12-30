@@ -135,9 +135,34 @@ sealed class ServerEvent {
     @SerialName("paired")
     data class Paired(val key: String, val proof: String) : ServerEvent()
 
+    /** Interfaces mit Eingang am Rechner; ältere Daemons schicken das nicht. */
+    @Serializable
+    @SerialName("inputs")
+    data class Inputs(val inputs: List<Input>) : ServerEvent()
+
+    @Serializable
+    @SerialName("measurement")
+    data class Measurement(
+        val phase: MeasurePhase,
+        val channel: Channel,
+        val db: List<Float> = emptyList(),
+        val error: String? = null,
+    ) : ServerEvent()
+
     @Serializable
     @SerialName("error")
     data class Error(val error: String) : ServerEvent()
+}
+
+@Serializable
+data class Input(val name: String, val label: String)
+
+@Serializable
+enum class MeasurePhase {
+    @SerialName("idle") IDLE,
+    @SerialName("running") RUNNING,
+    @SerialName("done") DONE,
+    @SerialName("failed") FAILED,
 }
 
 @Serializable
@@ -212,6 +237,13 @@ object Requests {
     fun copyChannel(from: Channel): JsonObject = buildJsonObject {
         put("cmd", "copy_channel")
         put("from", protocolJson.encodeToJsonElement(Channel.serializer(), from))
+    }
+
+    fun measure(input: String, channel: Channel, level: Float): JsonObject = buildJsonObject {
+        put("cmd", "measure")
+        put("input", input)
+        put("channel", protocolJson.encodeToJsonElement(Channel.serializer(), channel))
+        put("level", level)
     }
 
     fun simple(cmd: String): JsonObject = buildJsonObject { put("cmd", cmd) }

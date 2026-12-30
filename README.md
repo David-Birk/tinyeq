@@ -65,6 +65,7 @@ The [install script](release/install.sh) needs no root and keeps your settings w
 - Peak, shelf, pass and notch filters
 - Clipping protection that turns the preamp down before your speakers suffer
 - Encrypted connection, protected by a PIN you enter once per phone
+- Room measurement with a USB interface and measurement mic, with calibration files as in REW
 - Presets you can export and import
 - One app for several PCs, found automatically if they run Avahi
 - Signed updates for app and PC, with rollback if a new version fails to start

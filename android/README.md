@@ -22,6 +22,10 @@ Steuert den TinyEQ-Daemon auf einem oder mehreren Rechnern live über das WLAN.
   und hebt ihn bei viel Luft langsam wieder an, höchstens bis 0 dB.
   Das Anheben lässt sich oben im Menü „⋯“ mit **Auto-Lauter** abschalten.
 - **Reset** im Menü „⋯“ oben rechts.
+- **Einmessen** im Menü „⋯“ oben, sobald am Rechner ein USB-Interface mit Eingang hängt: Mikrofon wählen, leise
+  anfangen, messen. Die App schlägt Bänder für beide Seiten vor, wahlweise nur bis 300 Hz, und übernimmt sie erst auf
+  Knopfdruck. Für das Behringer ECM8000 ist die allgemeine Kurve des Herstellers dabei; andere Kalibrierdateien
+  (Text mit Frequenz und dB, wie für REW) lassen sich importieren. Angehoben wird höchstens um 3 dB je Band.
 - **Mehrere Rechner:** Tippen auf den Titel zeigt alle bekannten und wechselt zwischen ihnen. Rechner
   im WLAN findet die App per mDNS (`_tinyeq._tcp`), auch nach einem Adresswechsel; andere lassen
   sich von Hand eintragen.

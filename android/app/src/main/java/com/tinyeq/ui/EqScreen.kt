@@ -138,6 +138,9 @@ fun EqScreen(vm: EqViewModel) {
         daemon.let { it == null || isNewer(latest, it.version) }
     var showConnect by remember { mutableStateOf(false) }
     var showPresets by remember { mutableStateOf(false) }
+    var showMeasure by rememberSaveable { mutableStateOf(false) }
+    val measure by vm.measuring.state.collectAsStateWithLifecycle()
+    val beforeMeasured by vm.beforeMeasured.collectAsStateWithLifecycle()
     var pinDismissed by remember(currentHost?.name) { mutableStateOf(false) }
     val needsPin = connection as? Connection.NeedsPin
     // Das zuletzt eingestellte Preset; weicht der Zustand davon ab, lässt es sich direkt aktualisieren.
@@ -183,6 +186,7 @@ fun EqScreen(vm: EqViewModel) {
                     onManageHosts = { showConnect = true },
                     onBypass = vm::toggleBypass,
                     onAutoRaise = vm::toggleAutoRaise,
+                    onMeasure = if (measure.inputs.isEmpty()) null else ({ showMeasure = true }),
                     onReset = vm::reset,
                 )
 
@@ -290,6 +294,20 @@ fun EqScreen(vm: EqViewModel) {
         )
     }
 
+    if (showMeasure && state != null) {
+        MeasureSheet(
+            state = measure,
+            measuring = vm.measuring,
+            applied = beforeMeasured != null,
+            onApply = vm::applyMeasured,
+            onUndo = vm::undoMeasured,
+            onDismiss = {
+                vm.measuring.stop()
+                showMeasure = false
+            },
+        )
+    }
+
     if (showPresets) {
         PresetSheet(
             presets = presets,
@@ -324,6 +342,8 @@ private fun TopBar(
     onManageHosts: () -> Unit,
     onBypass: () -> Unit,
     onAutoRaise: () -> Unit,
+    /** Null, solange am Rechner kein Interface mit Eingang hängt. */
+    onMeasure: (() -> Unit)?,
     onReset: () -> Unit,
 ) {
     val (label, color) = when (connection) {
@@ -377,6 +397,13 @@ private fun TopBar(
         if (state != null) {
             GlassButton("Bypass", onBypass, Modifier.semantics { selected = state.bypass }, active = state.bypass)
             DotsMenu("Mehr") { close ->
+                if (onMeasure != null) {
+                    ChoiceItem("Einmessen …") {
+                        close()
+                        onMeasure()
+                    }
+                    HorizontalDivider(color = GridColor)
+                }
                 if (state.autoRaise != null) {
                     // Bleibt offen, damit man den neuen Stand sieht.
                     ChoiceItem(
@@ -459,7 +486,7 @@ private fun ChannelMenu(
 }
 
 @Composable
-private fun ChoiceItem(text: String, selected: Boolean = false, onClick: () -> Unit) {
+internal fun ChoiceItem(text: String, selected: Boolean = false, onClick: () -> Unit) {
     DropdownMenuItem(
         text = {
             Text(

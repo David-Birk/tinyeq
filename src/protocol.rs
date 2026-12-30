@@ -76,6 +76,10 @@ pub enum Request {
     Update,
     /// `tinyeq pin` hat die PIN geändert: nicht mehr gekoppelte Geräte trennen.
     PinChanged,
+    /// Misst einen Kanal ein: Sweep mit `level` dBFS, aufgenommen vom Eingang `input`.
+    /// Der Verlauf kommt als `measurement`-Event.
+    Measure { input: String, channel: Channel, level: f32 },
+    StopMeasure,
 }
 
 impl Request {
@@ -98,6 +102,12 @@ pub enum Event {
     PresetBackup { presets: Presets },
     Meters { peak_db: [f32; CHANNELS], clips: u64 },
     Error { error: String },
+    /// Angeschlossene Interfaces mit Eingang, beim Verbinden und bei jeder Änderung.
+    Inputs { inputs: Vec<Input> },
+    Measurement {
+        #[serde(flatten)]
+        status: MeasureStatus,
+    },
     /// Statt aller anderen Events, bis das Gerät gekoppelt ist. `public`: SRP-Wert B des Daemons;
     /// `error`: warum der letzte Versuch scheiterte.
     PinRequired {
@@ -131,6 +141,33 @@ pub enum UpdatePhase {
 pub struct UpdateStatus {
     #[serde(rename = "update")]
     pub phase: UpdatePhase,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// Ein Aufnahmegerät; `name` ist der `node.name` in PipeWire.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Input {
+    pub name: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MeasurePhase {
+    Idle,
+    Running,
+    Done,
+    Failed,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MeasureStatus {
+    pub phase: MeasurePhase,
+    pub channel: Channel,
+    /// Frequenzgang in dB an 240 Stützstellen, logarithmisch von 20 Hz bis 20 kHz.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub db: Vec<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
@@ -199,6 +236,8 @@ pub fn apply(state: &mut EqState, presets: &mut Presets, request: &Request) -> R
     match request {
         // Update und PIN laufen außerhalb des Zustands, siehe `control::execute`.
         Request::GetState | Request::ExportPresets | Request::Update | Request::PinChanged => {}
+        // Läuft in `measure`, der Zustand bleibt unberührt.
+        Request::Measure { .. } | Request::StopMeasure => {}
         &Request::SetBand { id, channel, kind, freq, gain, q, enabled } => {
             finite("freq", freq)?;
             finite("gain", gain)?;

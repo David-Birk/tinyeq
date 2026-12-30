@@ -292,11 +292,18 @@ async fn client(socket: WebSocket, app: App, mut key: Option<String>) {
     let mut presets = app.shared.presets.subscribe();
     let mut meters = app.meters.clone();
     let mut update = app.shared.update.subscribe();
+    let mut inputs = app.shared.inputs.subscribe();
+    let mut measure = app.shared.measure.subscribe();
 
     let initial = changes.borrow_and_update().state;
     let events = {
         let presets = presets.borrow_and_update();
-        [daemon_event(&update.borrow_and_update(), &app.auth), presets_event(&presets), state_event(initial, &presets)]
+        [
+            daemon_event(&update.borrow_and_update(), &app.auth),
+            presets_event(&presets),
+            Event::Inputs { inputs: inputs.borrow_and_update().clone() },
+            state_event(initial, &presets),
+        ]
     };
     for event in &events {
         if send(&mut sink, event).await.is_err() {
@@ -337,6 +344,18 @@ async fn client(socket: WebSocket, app: App, mut key: Option<String>) {
                     break;
                 }
                 Some(daemon_event(&update.borrow_and_update(), &app.auth))
+            },
+            changed = inputs.changed() => {
+                if changed.is_err() {
+                    break;
+                }
+                Some(Event::Inputs { inputs: inputs.borrow_and_update().clone() })
+            },
+            changed = measure.changed() => {
+                if changed.is_err() {
+                    break;
+                }
+                Some(Event::Measurement { status: measure.borrow_and_update().clone() })
             },
             changed = pin_changed.changed() => {
                 // Neue PIN: dieses Gerät muss sich neu koppeln.

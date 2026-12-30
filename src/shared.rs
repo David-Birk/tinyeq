@@ -9,8 +9,9 @@ use std::sync::Mutex;
 use tokio::sync::watch;
 
 use crate::dsp::CHANNELS;
-use crate::protocol::{Meters, UpdatePhase, UpdateStatus};
-use crate::state::{EqState, Presets, ANTI_CLIP_STEP_DB, MAX_GAIN_DB};
+use crate::measure::Playing;
+use crate::protocol::{Input, MeasurePhase, MeasureStatus, Meters, UpdatePhase, UpdateStatus};
+use crate::state::{Channel, EqState, Presets, ANTI_CLIP_STEP_DB, MAX_GAIN_DB};
 
 #[derive(Debug, Clone, Copy)]
 pub struct Change {
@@ -68,6 +69,12 @@ pub struct Shared {
     pub update: watch::Sender<UpdateStatus>,
     /// Meldet eine neue PIN an alle verbundenen Apps.
     pub pin_changed: watch::Sender<()>,
+    /// Angeschlossene Interfaces mit Eingang.
+    pub inputs: watch::Sender<Vec<Input>>,
+    pub measure: watch::Sender<MeasureStatus>,
+    pub measure_stop: AtomicBool,
+    /// Läuft hier ein Sweep, spielt der Ausgang nur ihn.
+    pub sweep: Mutex<Option<Playing>>,
     /// Ausgang ausblenden, bevor ein Update neu startet.
     pub muted: AtomicBool,
     /// Betrag des Spitzenwerts als f32-Bits; bei nicht-negativen Floats ist die Bitfolge monoton.
@@ -86,6 +93,16 @@ impl Shared {
             presets: watch::channel(presets).0,
             update: watch::channel(UpdateStatus { phase: UpdatePhase::Idle, error: None }).0,
             pin_changed: watch::channel(()).0,
+            inputs: watch::channel(Vec::new()).0,
+            measure: watch::channel(MeasureStatus {
+                phase: MeasurePhase::Idle,
+                channel: Channel::Left,
+                db: Vec::new(),
+                error: None,
+            })
+            .0,
+            measure_stop: AtomicBool::new(false),
+            sweep: Mutex::new(None),
             muted: AtomicBool::new(false),
             peak: std::array::from_fn(|_| AtomicU32::new(0)),
             clips: AtomicU64::new(0),

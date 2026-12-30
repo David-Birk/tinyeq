@@ -65,6 +65,7 @@ Das [Installationsskript](release/install.sh) braucht kein Root und behält beim
 - Peak-, Shelf-, Pass- und Notch-Filter
 - Schutz vor Übersteuern: Der Preamp geht herunter, bevor die Lautsprecher leiden
 - Verschlüsselte Verbindung, geschützt durch eine PIN, die du je Handy einmal eingibst
+- Einmessen mit USB-Interface und Messmikrofon, mit Kalibrierdateien wie in REW
 - Presets, die du exportieren und importieren kannst
 - Eine App für mehrere PCs, automatisch gefunden, wenn dort Avahi läuft
 - Signierte Updates für App und PC; startet eine neue Version nicht, kommt die alte zurück

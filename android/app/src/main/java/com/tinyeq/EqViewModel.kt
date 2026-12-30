@@ -93,6 +93,13 @@ class EqViewModel(app: Application) : AndroidViewModel(app) {
     private val _daemon = MutableStateFlow<ServerEvent.Daemon?>(null)
     val daemon: StateFlow<ServerEvent.Daemon?> = _daemon.asStateFlow()
 
+    /** Einmessen mit einem Messmikrofon am Rechner. */
+    val measuring = Measuring(app, viewModelScope, client::send) { _state.value?.channels }
+
+    /** Stand vor dem Übernehmen einer Messung, zum Zurücknehmen. */
+    private val _beforeMeasured = MutableStateFlow<EqState?>(null)
+    val beforeMeasured: StateFlow<EqState?> = _beforeMeasured.asStateFlow()
+
     private var draggingBand: Int? = null
     private var draggingPreamp = false
     /** Geänderte, noch nicht gesendete Bänder: Modus (welche Kanäle) und Index. */
@@ -105,7 +112,12 @@ class EqViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { client.events.collect { onEvent(it) } }
         viewModelScope.launch {
             // Nach Neustart oder Rechnerwechsel gilt die alte Version nicht mehr.
-            connection.collect { if (it !is Connection.Connected) _daemon.value = null }
+            connection.collect {
+                if (it !is Connection.Connected) {
+                    _daemon.value = null
+                    measuring.onDisconnected(otherHost = false)
+                }
+            }
         }
         viewModelScope.launch {
             while (isActive) {
@@ -209,6 +221,8 @@ class EqViewModel(app: Application) : AndroidViewModel(app) {
         _activePreset.value = null
         _daemon.value = null
         _pendingImport.value = null
+        _beforeMeasured.value = null
+        measuring.onDisconnected(otherHost = true)
     }
 
     private fun loadHosts(): List<TinyHost> {
@@ -340,6 +354,33 @@ class EqViewModel(app: Application) : AndroidViewModel(app) {
         client.send(Requests.simple("get_state"))
     }
 
+    /** Übernimmt den Vorschlag des Einmessens für beide Kanäle, samt passendem Preamp. */
+    fun applyMeasured() {
+        val before = _state.value ?: return
+        val suggestion = measuring.state.value.suggestion ?: return
+        // Beim zweiten Übernehmen bleibt der Stand von vor dem ersten.
+        _beforeMeasured.update { it ?: before }
+        sendChannels(suggestion)
+        client.send(Requests.simple("auto_gain"))
+    }
+
+    fun undoMeasured() {
+        val before = _beforeMeasured.value ?: return
+        _beforeMeasured.value = null
+        sendChannels(before.channels)
+        client.send(Requests.setPreamp(before.preamp))
+        client.send(Requests.simple("get_state"))
+    }
+
+    private fun sendChannels(channels: List<List<Band>>) {
+        flush()
+        _activePreset.value = null
+        _state.update { it?.copy(channels = channels) }
+        for (ch in Channel.entries) channels[ch.index].forEachIndexed { i, band -> client.send(Requests.setBand(i, band, ch)) }
+        // L und R unterscheiden sich jetzt; bei „L + R“ würde die nächste Änderung einen Kanal überschreiben.
+        if (_mode.value == ChannelMode.BOTH && channels[0] != channels[1]) _mode.value = ChannelMode.LEFT
+    }
+
     fun autoGain() {
         flush()
         client.send(Requests.simple("auto_gain"))
@@ -444,8 +485,13 @@ class EqViewModel(app: Application) : AndroidViewModel(app) {
                 _backupReady.tryEmit(Unit)
             }
             is ServerEvent.Daemon -> _daemon.value = event
+            is ServerEvent.Inputs -> measuring.onInputs(event.inputs)
+            is ServerEvent.Measurement -> measuring.onMeasurement(event)
             is ServerEvent.PinRequired, is ServerEvent.Paired -> {} // erledigt EqClient
-            is ServerEvent.Error -> _messages.tryEmit(event.error)
+            is ServerEvent.Error -> {
+                measuring.onError(event.error)
+                _messages.tryEmit(event.error)
+            }
         }
     }
 

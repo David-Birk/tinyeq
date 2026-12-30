@@ -9,9 +9,9 @@ use std::{env, fs, thread};
 
 use anyhow::{Context, Result};
 
-use crate::protocol::{self, Request, Response};
+use crate::protocol::{self, MeasurePhase, Request, Response};
 use crate::shared::{Change, Shared};
-use crate::update;
+use crate::{measure, update};
 
 pub fn socket_path() -> PathBuf {
     env::var_os("XDG_RUNTIME_DIR")
@@ -66,10 +66,22 @@ fn serve_client(stream: UnixStream, shared: &Arc<Shared>) -> Result<()> {
 /// (0 = CLI), damit WebSocket-Clients ihre eigenen Regler-Bewegungen nicht zurückbekommen.
 pub fn execute(shared: &Arc<Shared>, request: &Request, client: u64) -> Response {
     if *request == Request::Update {
+        if shared.measure.borrow().phase == MeasurePhase::Running {
+            return Response::error("Erst die Messung abwarten");
+        }
         update::start(shared.clone());
     }
     if *request == Request::PinChanged {
         shared.pin_changed.send_replace(());
+    }
+    match request {
+        Request::Measure { input, channel, level } => {
+            if let Err(e) = measure::start(shared, input, *channel, *level) {
+                return Response::error(e);
+            }
+        }
+        Request::StopMeasure => shared.measure_stop.store(true, Ordering::Relaxed),
+        _ => {}
     }
     let mut state = shared.state.lock().unwrap();
     let mut result = Err(String::new());
