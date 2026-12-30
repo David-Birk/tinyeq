@@ -36,3 +36,5 @@ Ein Pairing-Token ist für später vorgesehen (siehe [Plan](../PLAN.md)).
 `version` in `Cargo.toml` erhöhen (gilt für App und Daemon), dann `release/release.sh <rsync-Ziel>`: baut,
 signiert und lädt hoch. Die Schlüssel liegen außerhalb des Repos. Wer TinyEQ selbst verteilen will, braucht
 eigene (`release/update.pub`), eine eigene Adresse (`release/url`) und einen Webserver (`release/setup-server.sh`).
+
+Entwickelt wird auf einem eigenen GitLab. Dessen `main` wird nach jedem Push automatisch nach GitHub gespiegelt.
